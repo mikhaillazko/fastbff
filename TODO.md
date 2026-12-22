@@ -16,7 +16,7 @@ records the reason, the behavior to expect and how it was checked. Follow
 - [x] A6 Keep entity keys consistent from planning through merge
 - [x] A7 Isolate cancellations and detect recursive cache waits
 - [x] A8 Reserve in-flight entities without holding locks across handlers
-- [ ] A9 Join sibling resolvers on errors and cancellation
+- [x] A9 Join sibling resolvers on errors and cancellation
 - [ ] A10 Make handler and router registration atomic
 - [ ] A11 Compile recursive response models without mutating DTO classes
 - [ ] A12 Freeze the execution plan and isolate the FastAPI adapter
@@ -135,6 +135,16 @@ publish only requested ids and cache absences. Cancellation or failure
 releases reservations. Typed id tokens distinguish separate calls for
 Python-equal keys such as True and 1. All 132 locked tests passed, including
 concurrent overlap, negative caching, retries and disjoint recursion.
+
+### A9 · Structured resolver cleanup
+
+Parallel relation batches use asyncio.TaskGroup. A single failure retains
+its original type for FastAPI exception handlers. Simultaneous failures
+remain grouped. A test showed that native task cancellation alone let
+the session close before a sync worker stopped. Sync dispatch now shields
+and joins its worker, including under repeated cancellation. A blocking
+handler therefore needs its own I/O timeout. All 136 tests passed on
+both the locked and newest FastAPI environments.
 
 ## Other backlog
 

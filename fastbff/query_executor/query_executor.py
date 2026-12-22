@@ -1,5 +1,7 @@
+import asyncio
 from collections.abc import Callable
 from collections.abc import Mapping
+from contextlib import suppress
 from functools import partial
 from inspect import iscoroutinefunction
 from typing import Any
@@ -111,7 +113,21 @@ class QueryExecutor:
         """Offload sync calls independently of endpoint capacity, without thread affinity."""
         if iscoroutinefunction(func):
             return await func(*args, **kwargs)
-        return await anyio.to_thread.run_sync(partial(func, *args, **kwargs), limiter=_worker_limiter())
+        # TaskGroup uses native Task.cancel(), which can abandon an AnyIO
+        # worker even with abandon_on_cancel=False. Join it before FastAPI
+        # closes the dependencies it might still be using.
+        worker = asyncio.create_task(
+            anyio.to_thread.run_sync(partial(func, *args, **kwargs), limiter=_worker_limiter()),
+        )
+        try:
+            return await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            with anyio.CancelScope(shield=True):
+                while not worker.done():
+                    with suppress(asyncio.CancelledError):
+                        await asyncio.shield(worker)
+            worker.result()  # propagate any failure during cleanup
+            raise
 
     async def fetch[T](self, query_obj: Query[T]) -> T:
         query_type = type(query_obj)

@@ -81,3 +81,78 @@ def test_parallel_opt_in_lets_independent_batches_overlap():
     with TestClient(_app(fetch, fetch, parallel=True)) as client:
         assert client.get('/').json() == [{'a': 1, 'b': 1}, {'a': 1, 'b': 2}]
     assert calls == [{1}, {1, 2}]
+
+
+def test_sibling_cleanup_precedes_dependency_cleanup_and_preserves_http_error():
+    from fastapi import HTTPException
+
+    started = asyncio.Event()
+    events = []
+
+    async def resource():
+        try:
+            yield 'resource'
+        finally:
+            events.append('closed')
+
+    async def first(ids):
+        await started.wait()
+        raise HTTPException(409, 'conflict')
+
+    async def second(ids, dep: Annotated[str, Depends(resource)]):
+        started.set()
+        try:
+            await asyncio.sleep(5)
+        finally:
+            events.append('finished')
+
+    with TestClient(_app(first, second, parallel=True)) as client:
+        response = client.get('/')
+        assert response.status_code == 409
+        assert response.json() == {'detail': 'conflict'}
+    assert events == ['finished', 'closed']
+
+
+def test_running_sync_worker_finishes_before_dependency_cleanup():
+    import threading
+
+    from fastapi import HTTPException
+
+    started = threading.Event()
+    release = threading.Event()
+    events = []
+
+    async def resource():
+        try:
+            yield 'resource'
+        finally:
+            events.append('closed')
+
+    async def first(ids):
+        async with asyncio.timeout(3):
+            while not started.is_set():
+                await asyncio.sleep(0.001)
+        asyncio.get_running_loop().call_later(0.05, release.set)
+        raise HTTPException(409, 'conflict')
+
+    def second(ids, dep: Annotated[str, Depends(resource)]):
+        started.set()
+        assert release.wait(3)
+        events.append('finished')
+        return {}
+
+    with TestClient(_app(first, second, parallel=True)) as client:
+        response = client.get('/')
+        assert response.status_code == 409
+        assert events == ['finished', 'closed']
+
+
+def test_simultaneous_errors_are_preserved():
+    import pytest
+
+    async def fail(ids):
+        raise ValueError(f'field {len(ids)}')
+
+    with TestClient(_app(fail, fail, parallel=True)) as client, pytest.raises(ExceptionGroup) as info:
+        client.get('/')
+    assert {str(exc) for exc in info.value.exceptions} == {'field 1', 'field 2'}

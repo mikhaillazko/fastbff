@@ -231,7 +231,16 @@ async def render(model: type[BaseModel], rows: Sequence[Any], executor: Any) -> 
         return await _render_nested(field, dict_rows, executor)
 
     if executor.parallel and len(all_fields) > 1:
-        columns = await asyncio.gather(*(column_for(field) for field in all_fields))
+        try:
+            async with asyncio.TaskGroup() as group:
+                tasks = [group.create_task(column_for(field)) for field in all_fields]
+        except ExceptionGroup as errors:
+            # Preserve single exceptions (including FastAPI HTTPException).
+            # Simultaneous failures retain all their tracebacks in the group.
+            if len(errors.exceptions) == 1:
+                raise errors.exceptions[0] from None
+            raise
+        columns = [task.result() for task in tasks]
     else:
         columns = [await column_for(field) for field in all_fields]
 
