@@ -18,6 +18,8 @@ from pydantic import BaseModel
 from pydantic import PydanticSchemaGenerationError
 from pydantic import TypeAdapter
 
+from fastbff.composition.plan import RenderPlan
+from fastbff.composition.plan import classify_render
 from fastbff.exceptions import QueryRegistrationError
 
 from .query import EntityQuery
@@ -182,10 +184,6 @@ class QueryAnnotation:
                 self.ids_container = tuple
             self.is_entity = True
 
-        # Lazy render classification — a model referenced as a return type may
-        # not be fully constructed when the decorator fires (forward refs).
-        self._render_cache: tuple[Any, ...] = ()
-
     @cached_property
     def output_adapter(self) -> TypeAdapter[Any]:
         try:
@@ -193,19 +191,10 @@ class QueryAnnotation:
         except PydanticSchemaGenerationError as exc:
             raise QueryRegistrationError(f'Cannot validate the output of {self.query_type}: {exc}') from exc
 
-    @property
-    def render_target(self) -> tuple[str, Any] | None:
-        """Whether handler results should go through :func:`fastbff.resolve.render`.
-
-        Source of truth is ``Query[T].T`` — the *output* contract — so a handler
-        can honestly declare ``-> list[dict[str, Any]]`` while the framework
-        validates to ``Model`` at the dispatch boundary. ``None`` for primitives, and models without ``Resolve`` fields. Cached.
-        """
-        if not self._render_cache:
-            from fastbff.resolve import classify_render
-
-            self._render_cache = (classify_render(_without_metadata(self.output_type)),)
-        return self._render_cache[0]
+    @cached_property
+    def render_target(self) -> RenderPlan | None:
+        """Forward references may only be available at finalization."""
+        return classify_render(self.output_type)
 
     def __repr__(self) -> str:
         func_name = getattr(self.original_func, '__name__', str(self.original_func))

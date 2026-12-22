@@ -18,7 +18,7 @@ records the reason, the behavior to expect and how it was checked. Follow
 - [x] A8 Reserve in-flight entities without holding locks across handlers
 - [x] A9 Join sibling resolvers on errors and cancellation
 - [x] A10 Make handler and router registration atomic
-- [ ] A11 Compile recursive response models without mutating DTO classes
+- [x] A11 Compile recursive response models without mutating DTO classes
 - [ ] A12 Freeze the execution plan and isolate the FastAPI adapter
 - [ ] A13 Scope dependency providers to endpoint queries
 - [ ] A14 Add strict mocks and reset semantics
@@ -155,6 +155,16 @@ registration through app.router also invalidates the provider without
 rescanning the graph. The public read-only view stays live. All 138
 locked tests passed, including a late conflict and a retry after a rejected
 registration with dependencies.
+
+### A11 · Response plans
+
+Build a finite, read-only graph from Pydantic model_fields at finalization.
+Reverse reachability retains only paths to relations, including mutual
+recursion. Plans live on query definitions and never add attributes to
+application models. Render in field order, preserve defaults, support
+string validation aliases, and track row ancestors separately so shared
+subtrees work and cyclic input fails. All 143 locked tests passed, including
+plain trees, back edges, aliases, cycles and incomplete forward references.
 
 ## Other backlog
 

@@ -27,7 +27,6 @@ from .query_executor.query import Query
 from .query_executor.query_annotation import QueryAnnotation
 from .query_executor.query_executor import QueryExecutor
 from .query_executor.query_executor import SyncQueryExecutor
-from .resolve import iter_resolves
 from .router import QueryDecorator
 from .router import QueryRouter
 
@@ -142,8 +141,7 @@ class FastBFF:
             target = annotation.render_target
             if target is None:
                 continue
-            _, model = target
-            for resolve in iter_resolves(model):
+            for resolve in target.resolves():
                 if resolve.resolver is not None and resolve.resolver not in seen:
                     seen.add(resolve.resolver)
                     resolvers.append(resolve.resolver)
@@ -160,8 +158,7 @@ class FastBFF:
             target = annotation.render_target
             if target is None:
                 continue
-            _, model = target
-            for resolve in iter_resolves(model):
+            for resolve in target.resolves():
                 query_type = resolve.query_type
                 if query_type is None:
                     continue
