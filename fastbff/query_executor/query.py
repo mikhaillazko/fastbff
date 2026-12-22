@@ -19,6 +19,16 @@ class Query[T](BaseModel):
 
     __query_return_type__: ClassVar[Any] = None
 
+    def cache_key(self) -> Any:
+        """Override to supply a stable, value-based identity for this query.
+
+        The default uses all model fields and extras. For an EntityQuery the
+        executor tracks ids separately, so a custom key should include every
+        other discriminator (such as tenant or locale) and omit the ids.
+        The executor namespaces the key by concrete query class.
+        """
+        return NotImplemented
+
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
         return_type = cls._resolve_query_return_type()

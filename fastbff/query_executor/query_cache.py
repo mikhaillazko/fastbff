@@ -1,13 +1,15 @@
 import asyncio
 from collections.abc import Awaitable
 from collections.abc import Callable
-from dataclasses import asdict
+from dataclasses import fields
 from dataclasses import is_dataclass
 from typing import Any
 
 from pydantic import BaseModel
 
 from fastbff.exceptions import CacheKeyError
+
+from .query import Query
 
 
 class _Missing:
@@ -39,8 +41,19 @@ class QueryCache:
         self._entity_cache: dict[tuple, dict[Any, Any]] = {}
         self._entity_locks: dict[tuple, asyncio.Lock] = {}
 
-    def build_key(self, func: Any, kwargs: dict[str, Any], *extra: Any) -> tuple:
-        return (func, *extra, frozenset((k, _to_hashable(v)) for k, v in kwargs.items()))
+    def build_key(self, func: Any, kwargs: Any, *extra: Any) -> tuple:
+        try:
+            return (func, *extra, _to_hashable(kwargs))
+        except RecursionError as exc:
+            raise CacheKeyError('Recursive query value. Supply a finite Query.cache_key().') from exc
+
+    def query_key(self, query: Query, ids_field: str | None = None) -> tuple:
+        identity = query.cache_key()
+        if identity is NotImplemented:
+            identity = _model_values(query)
+            if ids_field is not None:
+                identity.pop(ids_field)
+        return self.build_key(type(query), identity)
 
     async def get_or_call(self, key: tuple, fetcher: Callable[[], Awaitable[Any]]) -> Any:
         """Return the cached result for *key*, awaiting *fetcher* only on a miss.
@@ -99,27 +112,32 @@ class QueryCache:
             return {id_: entity_map[id_] for id_ in ids if entity_map.get(id_, MISSING) is not MISSING}
 
 
-def _to_hashable(v: Any) -> Any:
+def _model_values(model: BaseModel) -> dict[str, Any]:
+    """Read actual fields, including excluded values, without calling serializers."""
+    values = {name: getattr(model, name) for name in type(model).model_fields}
+    if model.model_extra:
+        values.update(model.model_extra)
+    return values
+
+
+def _to_hashable(v: Any) -> tuple:
+    """Preserve runtime types recursively, even where Python compares values equal."""
+    kind = type(v)
     if isinstance(v, (list, tuple)):
-        return tuple(_to_hashable(i) for i in v)
+        return kind, tuple(_to_hashable(i) for i in v)
     if isinstance(v, (set, frozenset)):
-        return frozenset(_to_hashable(i) for i in v)
+        return kind, frozenset(_to_hashable(i) for i in v)
     if isinstance(v, dict):
-        return frozenset((k, _to_hashable(val)) for k, val in v.items())
+        return kind, frozenset((_to_hashable(k), _to_hashable(val)) for k, val in v.items())
     if isinstance(v, BaseModel):
-        return _to_hashable(v.model_dump(mode='python'))
+        return kind, _to_hashable(_model_values(v))
     if is_dataclass(v) and not isinstance(v, type):
-        return _to_hashable(asdict(v))
+        return kind, tuple((f.name, _to_hashable(getattr(v, f.name))) for f in fields(v))
     try:
         hash(v)
     except TypeError as exc:
-        type_name = type(v).__name__
         raise CacheKeyError(
-            f'Cannot build a cache key from a {type_name!r} value on a Query field: '
-            'it is not hashable. fastbff caches query results by their arguments, so every '
-            'Query field must be hashable or a shape fastbff can normalise (lists, tuples, '
-            'sets, dicts, pydantic models, dataclasses). Make '
-            f'{type_name!r} hashable — e.g. a frozen dataclass or '
-            '`model_config = ConfigDict(frozen=True)` — or drop it from the Query.',
+            f'Cannot build a cache key from {kind.__name__!r}. The value is not hashable. '
+            'Use a value-based hashable type or override Query.cache_key().',
         ) from exc
-    return v
+    return kind, v

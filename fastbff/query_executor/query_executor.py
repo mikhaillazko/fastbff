@@ -129,12 +129,7 @@ class QueryExecutor:
             assert query_param_name is not None
             param_name = query_param_name
             ids = frozenset(getattr(query_obj, ids_field))
-            # The entity bucket must be keyed by everything on the query *except*
-            # the ids field — otherwise two queries that differ only in a
-            # discriminating field (e.g. ``tenant_id``) but share ids would
-            # collide in one bucket and cross-serve entries.
-            discriminators = {name: value for name, value in dict(query_obj).items() if name != ids_field}
-            bucket_key = self._cache.build_key(handler, discriminators, annotation.entity_value_type)
+            bucket_key = self._cache.query_key(query_obj, ids_field)
 
             async def entity_fetcher(missing: frozenset[Any]) -> dict[Any, Any]:
                 return await self._call(
@@ -146,7 +141,7 @@ class QueryExecutor:
             result = await self._cache.get_or_fetch_entities(bucket_key, ids, entity_fetcher)
             return result  # type: ignore[return-value]
 
-        cache_key = self._cache.build_key(handler, dict(query_obj))
+        cache_key = self._cache.query_key(query_obj)
         render_info = annotation.render_target
 
         async def call_fetcher() -> Any:

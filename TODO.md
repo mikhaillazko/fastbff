@@ -10,7 +10,7 @@ records the reason, the behavior to expect and how it was checked. Follow
 - [x] A0 Restore the reviewed dependency and handler registration guarantees
 - [x] A1 Prevent synchronous worker pool starvation
 - [x] A2 Define resource ownership and make parallel resolution explicit
-- [ ] A3 Preserve cache identity and add custom keys
+- [x] A3 Preserve cache identity and add custom keys
 - [ ] A4 Validate every query output separately from relation resolution
 - [ ] A5 Give SQLAlchemy callers truthful raw row types
 - [ ] A6 Keep entity keys consistent from planning through merge
@@ -72,6 +72,17 @@ dependencies too. This avoids trying to infer resource safety from types
 or locking across arbitrary user code. The shared-session and one-worker
 review probes passed. The 96 locked tests include an opt-in rendezvous
 and verification of session reuse and cleanup.
+
+### A3 · Cache identity
+
+Normalize the query's concrete type, field values and extras directly.
+Nested Pydantic exclusions, serializers and dataclass conversion can lose
+information, so the cache reads fields recursively and tags runtime types.
+A custom `Query.cache_key()` stays namespaced by query type. For entity
+queries it identifies the bucket and should omit ids. Include every relevant
+discriminator. Recursive or unsupported keys raise `CacheKeyError`.
+All 100 locked tests passed, including tenant isolation, serialization,
+nested type distinctions, custom identity, and overlapping entity ids.
 
 ## Other backlog
 

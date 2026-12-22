@@ -13,7 +13,10 @@ from uuid import UUID
 
 import pytest
 from pydantic import BaseModel
+from pydantic import Field
+from pydantic import field_serializer
 
+from fastbff import Query
 from fastbff.exceptions import CacheKeyError
 from fastbff.query_executor.query_cache import QueryCache
 from fastbff.query_executor.query_cache import _to_hashable
@@ -31,7 +34,7 @@ def test_to_hashable_normalises_nested_containers() -> None:
     value = {'a': [1, 2], 'b': {3, 4}, 'c': {'nested': (5, 6)}}
     result = _to_hashable(value)
     assert _to_hashable(value) == result  # deterministic
-    assert isinstance(result, frozenset)
+    assert hash(result) == hash(_to_hashable(value))
 
 
 def test_to_hashable_handles_pydantic_model() -> None:
@@ -68,12 +71,12 @@ def test_to_hashable_handles_dataclass() -> None:
     assert hash(one) == hash(two)
 
 
-def test_to_hashable_passes_through_natively_hashable_scalars() -> None:
+def test_to_hashable_preserves_scalar_type_and_value() -> None:
     stamp = datetime(2026, 5, 30, 12, 0, 0)
     uid = UUID('00000000-0000-0000-0000-000000000001')
-    assert _to_hashable(stamp) is stamp
-    assert _to_hashable(uid) is uid
-    assert _to_hashable('plain') == 'plain'
+    assert _to_hashable(stamp) == (datetime, stamp)
+    assert _to_hashable(uid) == (UUID, uid)
+    assert _to_hashable('plain') == (str, 'plain')
 
 
 def test_to_hashable_raises_cache_key_error_for_unhashable() -> None:
@@ -306,3 +309,102 @@ def test_get_or_fetch_entities_distinct_buckets_do_not_share() -> None:
     assert bucket_b == {1: 'e:1', 2: 'e:2'}
     assert seen_a == [frozenset({1, 2})]  # bucket b's fetch did not satisfy bucket a
     assert seen_b == [frozenset({1, 2})]
+
+
+def test_cache_key_includes_excluded_fields_and_ignores_serializers(app):
+    class Scope(BaseModel, extra='allow'):
+        tenant: int = Field(exclude=True)
+        region: str
+
+        @field_serializer('region')
+        def redact(self, value):
+            return 'hidden'
+
+    class Get(Query[str]):
+        scope: Scope
+
+    @app.queries
+    async def fetch(query: Get) -> str:
+        scope = query.scope
+        return f'{scope.tenant}-{scope.region}-{scope.extra}'
+
+    async def scenario():
+        ex = app.finalize()()
+        return [
+            await ex.fetch(Get(scope=Scope(tenant=t, region=r, extra=e)))
+            for t, r, e in [(1, 'a', 1), (2, 'a', 1), (2, 'b', 1), (2, 'b', 2)]
+        ]
+
+    assert asyncio.run(scenario()) == ['1-a-1', '2-a-1', '2-b-1', '2-b-2']
+
+
+def test_type_identity_is_preserved_at_every_depth():
+    class Left(BaseModel):
+        n: int
+
+    class Right(BaseModel):
+        n: int
+
+    @dataclass
+    class Pair:
+        item: object
+
+    @dataclass
+    class OtherPair:
+        item: object
+
+    values = [
+        1,
+        True,
+        1.0,
+        [1],
+        (1,),
+        {1},
+        frozenset({1}),
+        {1: 'v'},
+        {True: 'v'},
+        Left(n=1),
+        Right(n=1),
+        {'n': 1},
+        Pair(Left(n=1)),
+        Pair(Right(n=1)),
+        OtherPair(Left(n=1)),
+    ]
+    assert len({_to_hashable({'item': v}) for v in values}) == len(values)
+
+
+def test_custom_key_is_normalized_and_namespaced(app):
+    calls = []
+
+    class Get(Query[str]):
+        name: str
+
+        def cache_key(self):
+            return [self.name.casefold()]
+
+    class Other(Get):
+        pass
+
+    @app.queries
+    async def fetch(q: Get) -> str:
+        calls.append(q.name)
+        return q.name.lower()
+
+    @app.queries
+    async def other(q: Other) -> str:
+        return 'other'
+
+    async def scenario():
+        ex = app.finalize()()
+        assert await ex.fetch(Get(name='A')) == await ex.fetch(Get(name='a')) == 'a'
+        assert await ex.fetch(Other(name='a')) == 'other'
+
+    asyncio.run(scenario())
+    assert calls == ['A']
+
+
+def test_cyclic_key_has_actionable_error():
+    value = []
+    value.append(value)
+    with pytest.raises(CacheKeyError, match='cache_key'):
+        QueryCache().build_key(_handler, value)
