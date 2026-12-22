@@ -31,7 +31,7 @@ records the reason, the behavior to expect and how it was checked. Follow
 - [x] A18 Verify FastAPI compatibility and expand CI coverage
 - [x] A18c Close database and HTTP test resources on every path
 - [x] A3b Separate declared fields from extras in cache identity
-- [ ] A6b Make entity ID inputs reusable and validate their shape
+- [x] A6b Make entity ID inputs reusable and validate their shape
 - [ ] A4b Accept typed rows and constraints nested inside output containers
 - [ ] A12b Verify output types involving generic Pydantic response models
 - [ ] A19 Update the public guide and verify distributions
@@ -309,6 +309,15 @@ coexists. Merging both dictionaries let a fixed extra hide a changing
 tenant. Preserve them as separate values for every nested model and handle
 read-only mappings by content and type. All 35 cache and property tests
 passed on the minimum stack and locked Python 3.12 and 3.14.
+
+### A6b · Repeatable entity inputs
+
+Pydantic returns a lazy validator for Iterable fields. Reading it during
+the first fetch left no IDs on the next fetch of the same query. Materialize
+Iterable fields of EntityQuery as tuples during field validation. Invalid
+items now fail at construction and dispatch can reuse frozen inputs
+across executors. The 13 entity tests passed on the minimum stack and
+locked Python 3.12 and 3.14.
 
 ## Other backlog
 

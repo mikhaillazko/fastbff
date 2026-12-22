@@ -163,3 +163,33 @@ def test_recursive_overlapping_ids_fail_and_release_reservation(app):
         assert await ex.fetch(_Users(ids={2})) == {2: '2'}
 
     asyncio.run(scenario())
+
+
+def test_iterable_entity_inputs_can_be_reused_across_executors(app):
+    from collections.abc import Iterable
+
+    from pydantic import ValidationError
+
+    class ByCode(EntityQuery[int, str], frozen=True):
+        codes: Iterable[int]
+
+    calls = []
+
+    @app.queries
+    async def lookup(query: ByCode) -> dict[int, str]:
+        calls.append(set(query.codes))
+        return {key: str(key) for key in query.codes}
+
+    query = ByCode(codes=iter(['1', 2, '1']))
+    assert tuple(query.codes) == (1, 2, 1)
+    provider = app.executor_for(ByCode)
+
+    async def scenario():
+        ex = provider()
+        for executor in (ex, ex, provider()):
+            assert await executor.fetch(query) == {1: '1', 2: '2'}
+
+    asyncio.run(scenario())
+    assert calls == [{1, 2}, {1, 2}]
+    with pytest.raises(ValidationError):
+        ByCode(codes=iter(['invalid']))

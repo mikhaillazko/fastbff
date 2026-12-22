@@ -116,7 +116,7 @@ class EntityDefinition:
         name = _find_ids_field(query_type, key)
         field = query_type.model_fields[name]
         origin = get_origin(field.annotation)
-        container = origin if origin in (list, tuple, set) else tuple if origin is Sequence else frozenset
+        container = origin if origin in (list, tuple, set) else tuple if origin in (Sequence, Iterable) else frozenset
         alias = field.validation_alias
         return cls(
             name, alias if isinstance(alias, str) else name, container, TypeAdapter(key), key, _strip_none(value)

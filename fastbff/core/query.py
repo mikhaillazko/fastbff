@@ -1,7 +1,11 @@
+from collections.abc import Iterable
 from typing import Any
 from typing import ClassVar
+from typing import get_origin
 
 from pydantic import BaseModel
+from pydantic import ValidationInfo
+from pydantic import field_validator
 
 
 class Query[T](BaseModel):
@@ -70,3 +74,12 @@ class EntityQuery[K, V](Query[dict[K, V]]):
     call-level caching only, so adding an unrelated iterable field never
     silently changes cache semantics.
     """
+
+    @field_validator('*')
+    @classmethod
+    def _materialize_iterables(cls, value: Any, info: ValidationInfo) -> Any:
+        # Pydantic validates Iterable fields lazily. Snapshot those inputs once
+        # so repeated dispatch never sees a consumed iterator or an unstable key.
+        if info.field_name and get_origin(cls.model_fields[info.field_name].annotation) is Iterable:
+            return tuple(value)
+        return value
