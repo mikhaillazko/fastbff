@@ -14,6 +14,12 @@ from anyio import CapacityLimiter
 from anyio.lowlevel import RunVar
 
 from fastbff.core.bindings import HandlerBindings
+from fastbff.events import CacheLookup
+from fastbff.events import Observer
+from fastbff.events import QueryEvent
+from fastbff.events import add_context
+from fastbff.events import check_observer
+from fastbff.events import observe
 from fastbff.exceptions import QueryNotRegisteredError
 from fastbff.exceptions import ResolveError
 from fastbff.exceptions import ResolveRegistrationError
@@ -65,6 +71,7 @@ class QueryExecutor:
 
     def __init__(self) -> None:
         self.parallel = False
+        self.on_event: Observer | None = None
         self._query_annotations: Mapping[type, QueryAnnotation] = {}
         self._cache = QueryCache()
         self._resolved_deps: dict[str, Any] = {}
@@ -78,6 +85,7 @@ class QueryExecutor:
         resolved_deps: dict[str, Any] | None = None,
         handler_index: HandlerBindings | None = None,
         parallel: bool = False,
+        on_event: Observer | None = None,
     ) -> Self:
         """Build a populated executor.
 
@@ -85,7 +93,9 @@ class QueryExecutor:
         and tests. ``__init__`` stays parameterless so the class keeps an empty
         FastAPI-facing signature (see the class docstring).
         """
+        check_observer(on_event)
         executor = cls()
+        executor.on_event = on_event
         executor.parallel = parallel
         executor._query_annotations = query_annotations
         executor._resolved_deps = resolved_deps or {}
@@ -130,6 +140,23 @@ class QueryExecutor:
             raise
 
     async def fetch[T](self, query_obj: Query[T]) -> T:
+        try:
+            if self.on_event is None:
+                return await self._dispatch(query_obj)
+            lookup = CacheLookup()
+
+            def completed(elapsed: float, error: type[BaseException] | None) -> QueryEvent:
+                return QueryEvent(
+                    elapsed, error, type(query_obj), lookup.cache, lookup.requested, lookup.missing, lookup.shared
+                )
+
+            with observe(self.on_event, completed):
+                return await self._dispatch(query_obj, lookup)
+        except Exception as exc:
+            add_context(exc, f'While fetching {type(query_obj).__name__}.')
+            raise
+
+    async def _dispatch[T](self, query_obj: Query[T], lookup: CacheLookup | None = None) -> T:
         query_type = type(query_obj)
         annotation = self._query_annotations.get(query_type)
         if annotation is None:
@@ -162,11 +189,11 @@ class QueryExecutor:
                     {param_name: query_obj.model_copy(update={ids_field: entity.container(missing)})}
                 )
 
-            result = await self._cache.get_or_fetch_entities(bucket_key, ids, entity_fetcher)
+            result = await self._cache.get_or_fetch_entities(bucket_key, ids, entity_fetcher, lookup=lookup)
             return cast(T, result)
 
         cache_key = self._cache.query_key(query_obj)
-        return await self._cache.get_or_call(cache_key, lambda: validated_call(query_kwargs))
+        return await self._cache.get_or_call(cache_key, lambda: validated_call(query_kwargs), lookup=lookup)
 
     def key_normalizer(self, resolve: Any) -> Callable[[Any], Any]:
         """Resolve keys must have the same type at collection and substitution."""

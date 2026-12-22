@@ -10,6 +10,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from fastbff.events import CacheLookup
 from fastbff.exceptions import CacheKeyError
 from fastbff.exceptions import QueryCycleError
 
@@ -124,7 +125,9 @@ class QueryCache:
                 identity.pop(ids_field)
         return self.build_key(type(query), identity)
 
-    async def get_or_call(self, key: tuple, fetcher: Callable[[], Awaitable[Any]]) -> Any:
+    async def get_or_call(
+        self, key: tuple, fetcher: Callable[[], Awaitable[Any]], *, lookup: CacheLookup | None = None
+    ) -> Any:
         """Return the cached result for *key*, awaiting *fetcher* only on a miss.
 
         Concurrent callers for the same key share one in-flight fetch: the first
@@ -133,11 +136,17 @@ class QueryCache:
         given key happens at most once per request.
         """
         if key in self._call_cache:
+            if lookup is not None:
+                lookup.cache = 'hit'
             return self._call_cache[key]
         inflight = self._call_inflight.get(key)
         if inflight is not None:
+            if lookup is not None:
+                lookup.cache = 'shared'
             return await inflight.wait()
 
+        if lookup is not None:
+            lookup.cache = 'miss'
         flight = self._call_inflight[key] = _Flight()
         try:
             result = await flight.run(fetcher)
@@ -151,6 +160,8 @@ class QueryCache:
         bucket_key: tuple,
         ids: frozenset[Any],
         fetcher: Callable[[frozenset[Any]], Awaitable[dict[Any, Any]]],
+        *,
+        lookup: CacheLookup | None = None,
     ) -> dict[Any, Any]:
         """Claim missing IDs before the first await and join existing batches.
 
@@ -162,6 +173,8 @@ class QueryCache:
         requested = {_to_hashable(key): key for key in ids}
         missing = {token: key for token, key in requested.items() if token not in entities and token not in pending}
         waiting = dict.fromkeys(pending[token] for token in requested if token in pending)
+        if lookup is not None:
+            lookup.entities(len(requested), len(missing), sum(token in pending for token in requested))
 
         if missing:
             flight = _Flight()

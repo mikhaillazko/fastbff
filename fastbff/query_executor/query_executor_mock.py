@@ -4,6 +4,7 @@ from typing import Self
 from typing import cast
 
 from fastbff.core.bindings import HandlerBindings
+from fastbff.events import Observer
 from fastbff.exceptions import UnstubbedQueryError
 
 from .query import Query
@@ -38,6 +39,7 @@ class QueryExecutorMock(QueryExecutor):
         resolved_deps: dict[str, Any] | None = None,
         handler_index: HandlerBindings | None = None,
         parallel: bool = False,
+        on_event: Observer | None = None,
         strict: bool = False,
     ) -> Self:
         mock = super().create(
@@ -45,6 +47,7 @@ class QueryExecutorMock(QueryExecutor):
             resolved_deps=resolved_deps,
             handler_index=handler_index,
             parallel=parallel,
+            on_event=on_event,
         )
         mock.strict = strict
         return mock

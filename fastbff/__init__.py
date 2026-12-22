@@ -37,6 +37,9 @@ from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _version
 
 from .app import FastBFF
+from .events import ExecutionEvent
+from .events import QueryEvent
+from .events import ResolveEvent
 from .exceptions import CacheKeyError
 from .exceptions import FastBFFError
 from .exceptions import QueryCycleError
@@ -72,6 +75,10 @@ __all__ = [
     'SyncQueryExecutor',
     # Composition
     'Resolve',
+    # Observability
+    'ExecutionEvent',
+    'QueryEvent',
+    'ResolveEvent',
     # Exceptions
     'CacheKeyError',
     'FastBFFError',

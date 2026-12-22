@@ -18,6 +18,7 @@ from fastapi import Depends
 from fastapi.params import Depends as DependsParam
 
 from .core.compiler import compile_plan
+from .events import Observer
 from .query_executor.query_annotation import QueryAnnotation
 from .query_executor.query_executor import QueryExecutor
 from .query_executor.query_executor import SyncQueryExecutor
@@ -58,10 +59,13 @@ def build_provide_query_executor(
     annotations: Mapping[type, QueryAnnotation],
     *,
     parallel: bool = False,
+    on_event: Observer | None = None,
 ) -> Callable[..., QueryExecutor]:
     """Compile the selected query graph and expose its dependencies to FastAPI."""
     parameters: list[Parameter] = []
-    plan = compile_plan(annotations, bindings_for=lambda f: _bindings(f, parameters), parallel=parallel)
+    plan = compile_plan(
+        annotations, bindings_for=lambda f: _bindings(f, parameters), parallel=parallel, on_event=on_event
+    )
 
     def provide_query_executor(**resolved: Any) -> QueryExecutor:
         return QueryExecutor.create(
@@ -69,6 +73,7 @@ def build_provide_query_executor(
             handler_index=plan.bindings,
             resolved_deps=resolved,
             parallel=plan.parallel,
+            on_event=plan.on_event,
         )
 
     # PEP 362 exposes the generated keyword parameters to inspect.signature.

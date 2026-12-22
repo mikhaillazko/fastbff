@@ -21,6 +21,8 @@ from .core.compiler import select_queries
 from .di import build_provide_query_executor
 from .di import build_sync_provider
 from .di import provide_sync_query_executor
+from .events import Observer
+from .events import check_observer
 from .exceptions import QueryNotRegisteredError
 from .query_executor.query import Query
 from .query_executor.query_annotation import QueryAnnotation
@@ -54,7 +56,9 @@ class FastBFF:
     for both in ``fastapi_app.dependency_overrides``.
     """
 
-    def __init__(self, *, parallel: bool = False) -> None:
+    def __init__(self, *, parallel: bool = False, on_event: Observer | None = None) -> None:
+        check_observer(on_event)
+        self._on_event = on_event
         self._parallel = parallel
         self._router = QueryRouter()
         self._overrides: dict[Callable, Callable] = {}
@@ -138,7 +142,7 @@ class FastBFF:
         # cannot change when unrelated handlers are added later.
         if roots not in self._scoped:
             selected = select_queries(self.query_annotations, roots)
-            provider = build_provide_query_executor(selected, parallel=self._parallel)
+            provider = build_provide_query_executor(selected, parallel=self._parallel, on_event=self._on_event)
             self._scoped[roots] = provider, build_sync_provider(provider)
         return self._scoped[roots]
 
@@ -166,7 +170,7 @@ class FastBFF:
         if self._provide_query_executor is not None and self._finalized_for == self._router.revision:
             return self._provide_query_executor
 
-        provide = build_provide_query_executor(self.query_annotations, parallel=self._parallel)
+        provide = build_provide_query_executor(self.query_annotations, parallel=self._parallel, on_event=self._on_event)
         self._provide_query_executor = provide
         self._finalized_for = self._router.revision
         generated: dict[Callable, Callable] = {

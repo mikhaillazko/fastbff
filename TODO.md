@@ -23,7 +23,7 @@ records the reason, the behavior to expect and how it was checked. Follow
 - [x] A12 Freeze the execution plan and isolate the FastAPI adapter
 - [x] A13 Scope dependency providers to endpoint queries
 - [x] A14 Add strict mocks and reset semantics
-- [ ] A15 Add execution diagnostics and tracing hooks
+- [x] A15 Add execution diagnostics and tracing hooks
 - [ ] A16 Organize internal modules and preserve public imports
 - [ ] A17 Exercise large batches, deep graphs and cache properties
 - [ ] A18 Verify FastAPI compatibility and expand CI coverage
@@ -209,6 +209,17 @@ fall-through default for existing partial mocks despite the stricter default
 sketched in ADR 0002. Replacing a stub drops rendered parent results.
 reset_mock() clears stubs, positive and negative caches while preserving
 strictness. Configure stubs between fetches. All 161 locked tests passed.
+
+### A15 · Execution events and diagnostic context
+
+FastBFF and standalone executors accept a synchronous on_event callback.
+Frozen QueryEvent and ResolveEvent values describe durations, failure types,
+distinct requested, missing and shared entity counts and relation batches.
+Do not capture keys, inputs, outputs or exception messages. Callbacks run
+on the loop and must return quickly. Log ordinary observer failures by
+class and keep the original dispatch outcome. Add query and field names
+as notes on the original exceptions. Both environments passed 167 tests,
+including partial batches, negative hits, cancellations and observer errors.
 
 ## Other backlog
 

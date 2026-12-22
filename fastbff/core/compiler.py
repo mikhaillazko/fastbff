@@ -8,6 +8,7 @@ from inspect import isgeneratorfunction
 from inspect import signature
 from types import MappingProxyType
 
+from fastbff.events import Observer
 from fastbff.exceptions import QueryNotRegisteredError
 from fastbff.exceptions import QueryRegistrationError
 from fastbff.exceptions import ResolveRegistrationError
@@ -21,6 +22,7 @@ class ExecutionPlan:
     queries: Mapping[type, QueryAnnotation]
     bindings: HandlerBindings
     parallel: bool
+    on_event: Observer | None
 
 
 def select_queries(annotations: Mapping[type, QueryAnnotation], roots: frozenset[type]) -> dict[type, QueryAnnotation]:
@@ -71,6 +73,7 @@ def compile_plan(
     *,
     bindings_for: Callable[[Callable], dict[str, str | None]],
     parallel: bool,
+    on_event: Observer | None = None,
 ) -> ExecutionPlan:
     """Freeze handler slots and verify that the runtime calling convention binds."""
     queries = MappingProxyType(dict(annotations))
@@ -107,4 +110,4 @@ def compile_plan(
                     _check_entity(marker.query_type, queries)
     for resolver in resolvers:
         prepare(resolver, resolver=True)
-    return ExecutionPlan(queries, MappingProxyType(bindings), parallel)
+    return ExecutionPlan(queries, MappingProxyType(bindings), parallel, on_event)

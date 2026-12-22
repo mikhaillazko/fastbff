@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
+from contextlib import nullcontext
 from typing import Any
 
 from pydantic import BaseModel
@@ -13,6 +14,9 @@ from fastbff.composition.plan import RenderPlan
 from fastbff.composition.plan import Resolve as Resolve
 from fastbff.composition.plan import ResolveField
 from fastbff.composition.plan import classify_render
+from fastbff.events import ResolveEvent
+from fastbff.events import add_context
+from fastbff.events import observe
 from fastbff.exceptions import ResolveError
 
 
@@ -53,9 +57,13 @@ async def _merge(
             paths.append(path | {node})
 
     async def column_for(field: ResolveField | NestedField) -> list[Any]:
-        if isinstance(field, ResolveField):
-            return await _render_resolve(field, dict_rows, executor)
-        return await _render_nested(plan, field, dict_rows, executor, paths)
+        try:
+            if isinstance(field, ResolveField):
+                return await _render_resolve(model, field, dict_rows, executor)
+            return await _render_nested(plan, field, dict_rows, executor, paths)
+        except Exception as exc:
+            add_context(exc, f'While resolving {model.__name__}.{field.name}.')
+            raise
 
     if executor.parallel and len(all_fields) > 1:
         try:
@@ -86,7 +94,9 @@ def _is_key_iterable(value: Any) -> bool:
     return isinstance(value, Iterable) and not isinstance(value, (str, bytes, Mapping))
 
 
-async def _render_resolve(field: ResolveField, rows: list[dict[str, Any]], executor: Any) -> list[Any]:
+async def _render_resolve(
+    model: type[BaseModel], field: ResolveField, rows: list[dict[str, Any]], executor: Any
+) -> list[Any]:
     """Phase 1+2 for one resolve field → a per-row list of substituted values."""
     normalize = executor.key_normalizer(field.resolve)
     keys: list[Any] = []
@@ -107,7 +117,13 @@ async def _render_resolve(field: ResolveField, rows: list[dict[str, Any]], execu
             ids.add(key)
             keys.append(key)
 
-    result_map = await executor.resolve_ids(field.resolve, frozenset(ids)) if ids else {}
+    observation = (
+        observe(executor.on_event, lambda t, e: ResolveEvent(t, e, model, field.name, len(ids)))
+        if executor.on_event is not None
+        else nullcontext()
+    )
+    with observation:
+        result_map = await executor.resolve_ids(field.resolve, frozenset(ids)) if ids else {}
     if field.is_collection:
         return [[result_map[k] for k in items if k in result_map] for items in keys]
     return [result_map.get(key) if key is not None else None for key in keys]
