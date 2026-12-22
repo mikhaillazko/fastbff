@@ -3,7 +3,7 @@
 import logging
 from asyncio import CancelledError
 from collections.abc import Callable
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from inspect import iscoroutinefunction
@@ -83,7 +83,7 @@ def check_observer(observer: Observer | None) -> None:
 def observe(
     observer: Observer,
     event: Callable[[float, type[BaseException] | None], ExecutionEvent],
-) -> Iterator[None]:
+) -> Generator[None, None, None]:
     """Record completion while preserving the original return value or failure."""
     start = perf_counter()
     error = None

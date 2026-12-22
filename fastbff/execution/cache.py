@@ -1,7 +1,7 @@
 import asyncio
 from collections.abc import Awaitable
 from collections.abc import Callable
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import fields
@@ -48,7 +48,7 @@ class _Flight:
         return False
 
     @contextmanager
-    def _link(self) -> Iterator[None]:
+    def _link(self) -> Generator[None, None, None]:
         parent = _producer.get()
         if parent is None or parent.future.done() or self.future.done():
             yield

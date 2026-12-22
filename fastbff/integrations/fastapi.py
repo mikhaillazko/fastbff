@@ -11,6 +11,7 @@ from inspect import Signature
 from inspect import signature
 from typing import Annotated
 from typing import Any
+from typing import cast
 from typing import get_args
 from typing import get_origin
 
@@ -77,7 +78,7 @@ def build_provide_query_executor(
         )
 
     # PEP 362 exposes the generated keyword parameters to inspect.signature.
-    provide_query_executor.__signature__ = Signature(parameters=parameters)  # ty: ignore[unresolved-attribute]
+    cast(Any, provide_query_executor).__signature__ = Signature(parameters=parameters)
     provide_query_executor.__annotations__ = {p.name: p.annotation for p in parameters}
     return provide_query_executor
 

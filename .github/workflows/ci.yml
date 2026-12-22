@@ -58,6 +58,50 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
 
+  compatibility:
+    name: FastAPI (${{ matrix.stack }}, Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - stack: minimum
+            python-version: '3.12'
+          - stack: latest
+            python-version: '3.14'
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@ae62891fec2bb8e7d6c99fc78c9fec3a63790f8d # v10.0.0
+        with:
+          enable-cache: true
+
+      - name: Create an environment independent of the development lock
+        run: uv venv --python ${{ matrix.python-version }}
+
+      # Starlette 0.27 uses the original httpx TestClient API.
+      - name: Install minimum framework versions
+        if: matrix.stack == 'minimum'
+        run: |
+          uv pip install ".[sqlalchemy]" "pytest>=8.4" "hypothesis>=6.100" \
+            "fastapi==0.100.0" "pydantic==2.0.2" "anyio==3.4.0" "httpx==0.27.2"
+
+      - name: Install latest compatible framework versions
+        if: matrix.stack == 'latest'
+        run: |
+          uv pip install --upgrade ".[sqlalchemy]" "pytest>=8.4" "hypothesis>=6.100" \
+            "httpx>=0.27" "httpx2>=2.0"
+
+      - name: Check installed dependencies and run the suite
+        run: |
+          uv pip check
+          uv pip list
+          .venv/bin/python -m pytest -rs
+
   audit:
     name: pip-audit (dependency vulnerabilities)
     runs-on: ubuntu-latest

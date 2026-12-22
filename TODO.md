@@ -28,7 +28,8 @@ records the reason, the behavior to expect and how it was checked. Follow
 - [x] A17 Exercise large batches, deep graphs and cache properties
 - [x] A18a Preserve recursive fields on the oldest FastAPI combination
 - [x] A18b Exercise new FastAPI dependency lifetimes and concurrency
-- [ ] A18 Verify FastAPI compatibility and expand CI coverage
+- [x] A18 Verify FastAPI compatibility and expand CI coverage
+- [ ] A18c Close database and HTTP test resources on every path
 - [ ] A19 Update the public guide and verify distributions
 
 ## Decisions and evidence
@@ -272,6 +273,21 @@ for the lifetime of one FastBFF instance. A limit controls dependency use
 across requests and cannot make a single session safe for parallel handlers.
 All 180 tests passed on 0.168.4 with httpx2. The original lock passed 174
 and skipped the six new checks for unavailable FastAPI features.
+
+### A18 · CI matrix and development lock
+
+Refresh FastAPI to 0.168.4 and Starlette to 1.11.2. Add httpx2 for
+Starlette's TestClient and keep httpx for ASGI transport tests. The
+declared FastAPI and AnyIO floors remain 0.100 and 3.4. Set the Pydantic
+floor to the first compatible release, 2.0.2. Remove global type rule
+downgrades and limit dynamic typing to the generated signature assignment.
+Local lint, formatting and type checks passed. The locked Python 3.12,
+3.13 and 3.14 jobs passed 180 tests with 93.82–93.97% combined line and
+branch coverage. Five SQLite resource warnings on newer Python versions
+led to A18c. Both new unlocked CI combinations passed uv pip check and
+the suite. Minimum passed 173 with seven unsupported features skipped,
+latest passed 180. FastAPI 0.139.0 and 0.141.1 each passed 174 and skipped
+six. The workflow was validated locally, without running GitHub Actions.
 
 ## Other backlog
 
