@@ -12,26 +12,23 @@ provides the :class:`SyncQueryExecutor` facade for sync endpoints.
 from collections.abc import Callable
 from collections.abc import Mapping
 from functools import partial
-from types import MappingProxyType
 from typing import Annotated
 from typing import Any
 from typing import get_origin
+from typing import overload
 from weakref import WeakSet
-
-from fastapi import Depends
 
 from .di import build_provide_query_executor
 from .di import build_provide_sync_query_executor
 from .di import collect_dep_specs
 from .exceptions import QueryNotRegisteredError
-from .exceptions import QueryRegistrationError
 from .exceptions import ResolveRegistrationError
 from .query_executor.query import Query
 from .query_executor.query_annotation import QueryAnnotation
-from .query_executor.query_annotation import _is_query_subclass
 from .query_executor.query_executor import QueryExecutor
 from .query_executor.query_executor import SyncQueryExecutor
 from .resolve import iter_resolves
+from .router import QueryDecorator
 from .router import QueryRouter
 
 
@@ -62,12 +59,11 @@ class FastBFF:
     def __init__(self, *, parallel: bool = False) -> None:
         self._parallel = parallel
         self._router = QueryRouter()
-        self._query_annotations: dict[type, QueryAnnotation] = {}
         self._overrides: dict[Callable, Callable] = {}
         self._generated_overrides: dict[Callable, Callable] = {}
         self._mounted_apps: WeakSet[Any] = WeakSet()
         self._provide_query_executor: Callable | None = None
-        self._finalized_for: tuple[int, ...] | None = None
+        self._finalized_for: int | None = None
 
     @property
     def dependency_overrides(self) -> dict[Callable, Callable]:
@@ -87,43 +83,19 @@ class FastBFF:
         the index. New ``@queries`` registrations show up automatically because
         the view is live, not a snapshot.
 
-        Pass this to :class:`QueryExecutorMock` or a hand-built
-        :class:`QueryExecutor` instead of reaching into ``app._query_annotations``.
+        Use this view to construct standalone executors and test doubles.
         """
-        return MappingProxyType(self._query_annotations)
+        return self._router.query_annotations
 
-    def queries[F: Callable](self, func_or_query_type: F | type[Query]) -> F | Callable[[F], F]:
-        """Register *func* as a ``@queries`` handler.
+    @overload
+    def queries(self, func_or_query_type: type[Query]) -> QueryDecorator: ...
 
-        Supports both the plain decorator form and the decorator-factory form
-        that binds an explicit :class:`Query` subclass for parameterless
-        handlers::
+    @overload
+    def queries[F: Callable](self, func_or_query_type: F) -> F: ...
 
-            @app.queries
-            def fetch_users(query: FetchUsers) -> dict[int, UserDTO]: ...
-
-            @app.queries(FetchAllUsers)
-            def fetch_all_users() -> list[UserDTO]: ...
-        """
-        if _is_query_subclass(func_or_query_type):
-
-            def decorator(func: F) -> F:
-                return self._register_query(func, explicit_query_type=func_or_query_type)
-
-            return decorator
-        return self._register_query(func_or_query_type)
-
-    def _register_query[F: Callable](self, func: F, explicit_query_type: type[Query] | None = None) -> F:
-        self._router._register(func, explicit_query_type=explicit_query_type)
-        annotation = self._router._query_func_annotations_registry[func]
-        if annotation.query_type is not None:
-            if annotation.query_type in self._query_annotations:
-                raise QueryRegistrationError(
-                    f'Duplicate @queries registration for query type {annotation.query_type.__name__!r}.',
-                )
-            self._query_annotations[annotation.query_type] = annotation
-        self._invalidate_finalize()
-        return func
+    def queries(self, func_or_query_type: Callable) -> Callable:
+        """Register with @app.queries, or @app.queries(QueryType) for a parameterless handler."""
+        return self._router.queries(func_or_query_type)
 
     @property
     def router(self) -> QueryRouter:
@@ -143,7 +115,7 @@ class FastBFF:
             app.dependency_overrides[key] = factory
 
     def get_annotation_by_query_type(self, query_type: type) -> QueryAnnotation:
-        annotation = self._query_annotations.get(query_type)
+        annotation = self.query_annotations.get(query_type)
         if annotation is not None:
             return annotation
         raise QueryNotRegisteredError(f'No @queries registered for query object {query_type}')
@@ -155,22 +127,7 @@ class FastBFF:
         same :class:`Query` subclass or query function, so copy-paste collisions
         cannot silently replace a previously registered handler.
         """
-        for func, annotation in router._query_func_annotations_registry.items():
-            if func in self._router._query_func_annotations_registry:
-                raise QueryRegistrationError(
-                    f'Duplicate @queries registration for function {func.__name__!r} '
-                    f'when including router into FastBFF app.',
-                )
-            if annotation.query_type is not None:
-                if annotation.query_type in self._query_annotations:
-                    raise QueryRegistrationError(
-                        f'Duplicate @queries registration for query type {annotation.query_type.__name__!r} '
-                        f'when including router into FastBFF app.',
-                    )
-                self._query_annotations[annotation.query_type] = annotation
-            self._router._query_func_annotations_registry[func] = annotation
-
-        self._invalidate_finalize()
+        self._router.include_router(router)
 
     def _discover_resolvers(self) -> list[Callable]:
         """Collect resolver functions referenced by ``Resolve(resolver=...)`` fields.
@@ -181,7 +138,7 @@ class FastBFF:
         """
         resolvers: list[Callable] = []
         seen: set[Callable] = set()
-        for annotation in self._query_annotations.values():
+        for annotation in self.query_annotations.values():
             target = annotation.render_target
             if target is None:
                 continue
@@ -192,10 +149,6 @@ class FastBFF:
                     resolvers.append(resolve.resolver)
         return resolvers
 
-    def _invalidate_finalize(self) -> None:
-        self._provide_query_executor = None
-        self._finalized_for = None
-
     def _validate_resolve_targets(self) -> None:
         """Each ``Resolve(QueryType)`` must point at a registered :class:`EntityQuery`.
 
@@ -203,7 +156,7 @@ class FastBFF:
         error, matching the project rule that declaration mistakes blow up at
         registration.
         """
-        for annotation in self._query_annotations.values():
+        for annotation in self.query_annotations.values():
             target = annotation.render_target
             if target is None:
                 continue
@@ -212,7 +165,7 @@ class FastBFF:
                 query_type = resolve.query_type
                 if query_type is None:
                     continue
-                registered = self._query_annotations.get(query_type)
+                registered = self.query_annotations.get(query_type)
                 if registered is None or not registered.is_entity:
                     name = getattr(query_type, '__name__', query_type)
                     raise ResolveRegistrationError(
@@ -240,22 +193,20 @@ class FastBFF:
         in :attr:`dependency_overrides`, preserving explicit overrides. Mount
         again to install a rebuilt graph on an existing FastAPI application.
         """
-        query_handlers = list(self._router._query_func_annotations_registry.keys())
-        resolvers = self._discover_resolvers()
-        handlers = [*query_handlers, *resolvers]
-        key = tuple(id(h) for h in handlers)
-        if self._provide_query_executor is not None and self._finalized_for == key:
+        if self._provide_query_executor is not None and self._finalized_for == self._router.revision:
             return self._provide_query_executor
 
+        handlers = [entry.original_func for entry in self.query_annotations.values()]
+        handlers.extend(self._discover_resolvers())
         self._validate_resolve_targets()
-        for annotation in self._query_annotations.values():
+        for annotation in self.query_annotations.values():
             _ = annotation.output_adapter
 
         specs, handler_index = collect_dep_specs(
             handlers,
             query_executor_type=QueryExecutor,
         )
-        query_annotations = self._query_annotations.copy()
+        query_annotations = dict(self.query_annotations)
         provide = build_provide_query_executor(
             specs=specs,
             handler_index=handler_index,
@@ -263,7 +214,7 @@ class FastBFF:
             query_executor_factory=partial(QueryExecutor.create, parallel=self._parallel),
         )
         self._provide_query_executor = provide
-        self._finalized_for = key
+        self._finalized_for = self._router.revision
         generated: dict[Callable, Callable] = {
             QueryExecutor: provide,
             SyncQueryExecutor: build_provide_sync_query_executor(
@@ -294,9 +245,3 @@ class FastBFF:
         fastapi_app.dependency_overrides.update(self._overrides)
         self._mounted_apps.add(fastapi_app)
         return provide
-
-
-# Re-export for typing ergonomics: ``Annotated[QueryExecutor, Depends(QueryExecutor)]``
-# is the intended async-endpoint declaration; the app's override maps it to the
-# synthesized factory at mount time.
-_ = Depends

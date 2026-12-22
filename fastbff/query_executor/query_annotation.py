@@ -107,17 +107,18 @@ class QueryAnnotation:
 
     def __init__(self, original_func: Callable, explicit_query_type: type[Query] | None = None) -> None:
         self.original_func = original_func
+        handler_name = getattr(original_func, '__name__', type(original_func).__name__)
         hints = get_type_hints(original_func)
         return_type = hints.get('return')
         if return_type is None:
             raise QueryRegistrationError(
-                f'@queries {original_func.__name__!r}: handler must declare a return type annotation.',
+                f'@queries {handler_name!r}: handler must declare a return type annotation.',
             )
         self.return_type: type = return_type
 
         # Detect a Query[T] parameter; an explicit_query_type from the decorator
         # (``@queries(SomeQueryType)``) covers parameterless handlers.
-        self.query_type: type | None = explicit_query_type
+        query_type = explicit_query_type
         self.query_param_name: str | None = None
         for param_name, param_type in hints.items():
             if param_name == 'return':
@@ -125,33 +126,33 @@ class QueryAnnotation:
             if _is_query_subclass(param_type):
                 if self.query_param_name is not None:
                     raise QueryRegistrationError(
-                        f'@queries {original_func.__name__}: multiple Query parameters '
-                        f'({self.query_param_name}: {self.query_type.__name__ if self.query_type else "?"}, '
+                        f'@queries {handler_name}: multiple Query parameters '
+                        f'({self.query_param_name}: {query_type.__name__ if query_type else "?"}, '
                         f'{param_name}: {param_type.__name__})',
                     )
                 if explicit_query_type is not None and explicit_query_type is not param_type:
                     raise QueryRegistrationError(
-                        f'@queries {original_func.__name__}: explicit query type '
+                        f'@queries {handler_name}: explicit query type '
                         f'{explicit_query_type.__name__} does not match signature parameter '
                         f'{param_name}: {param_type.__name__}',
                     )
-                self.query_type = param_type
+                query_type = param_type
                 self.query_param_name = param_name
 
-        if self.query_type is None:
-            handler_name = getattr(original_func, '__name__', type(original_func).__name__)
+        if query_type is None:
             raise QueryRegistrationError(
                 f'@queries {handler_name!r}: handler has no Query parameter and no explicit query type. '
                 'Annotate a parameter with a Query subclass, or use @app.queries(QueryType) '
                 '(or @router.queries(QueryType)) for handlers without a query parameter.',
             )
 
+        self.query_type: type[Query] = query_type
         expected_return = extract_query_return_type(self.query_type)
         self.output_type = expected_return if expected_return is not None else self.return_type
         target = _without_metadata(self.output_type)
         if self.return_type != target and not _can_supply_rows(self.return_type, target):
             raise QueryRegistrationError(
-                f'@queries {original_func.__name__}: return type {self.return_type} '
+                f'@queries {handler_name}: return type {self.return_type} '
                 f'does not match {self.query_type.__name__}[{expected_return}]',
             )
 

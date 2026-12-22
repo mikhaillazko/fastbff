@@ -17,7 +17,7 @@ records the reason, the behavior to expect and how it was checked. Follow
 - [x] A7 Isolate cancellations and detect recursive cache waits
 - [x] A8 Reserve in-flight entities without holding locks across handlers
 - [x] A9 Join sibling resolvers on errors and cancellation
-- [ ] A10 Make handler and router registration atomic
+- [x] A10 Make handler and router registration atomic
 - [ ] A11 Compile recursive response models without mutating DTO classes
 - [ ] A12 Freeze the execution plan and isolate the FastAPI adapter
 - [ ] A13 Scope dependency providers to endpoint queries
@@ -145,6 +145,16 @@ the session close before a sync worker stopped. Sync dispatch now shields
 and joins its worker, including under repeated cancellation. A blocking
 handler therefore needs its own I/O timeout. All 136 tests passed on
 both the locked and newest FastAPI environments.
+
+### A10 · Atomic configuration
+
+QueryRouter owns one authoritative query-type index. A function set
+checks uniqueness. Every candidate in a router merge is checked before
+publication. A monotonic revision replaces the handler id tuple, so
+registration through app.router also invalidates the provider without
+rescanning the graph. The public read-only view stays live. All 138
+locked tests passed, including a late conflict and a retry after a rejected
+registration with dependencies.
 
 ## Other backlog
 

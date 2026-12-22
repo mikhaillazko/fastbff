@@ -12,11 +12,19 @@ params are collected without a second decorator.
 """
 
 from collections.abc import Callable
+from collections.abc import Mapping
+from types import MappingProxyType
+from typing import Protocol
+from typing import overload
 
 from .exceptions import QueryRegistrationError
 from .query_executor.query import Query
 from .query_executor.query_annotation import QueryAnnotation
 from .query_executor.query_annotation import _is_query_subclass
+
+
+class QueryDecorator(Protocol):
+    def __call__[F: Callable](self, func: F, /) -> F: ...
 
 
 class QueryRouter:
@@ -36,9 +44,25 @@ class QueryRouter:
     """
 
     def __init__(self) -> None:
-        self._query_func_annotations_registry: dict[Callable, QueryAnnotation] = {}
+        self._entries: dict[type, QueryAnnotation] = {}
+        self._functions: set[Callable] = set()
+        self._revision = 0
 
-    def queries[F: Callable](self, func_or_query_type: F | type[Query]) -> F | Callable[[F], F]:
+    @property
+    def revision(self) -> int:
+        return self._revision
+
+    @property
+    def query_annotations(self) -> Mapping[type, QueryAnnotation]:
+        return MappingProxyType(self._entries)
+
+    @overload
+    def queries(self, func_or_query_type: type[Query]) -> QueryDecorator: ...
+
+    @overload
+    def queries[F: Callable](self, func_or_query_type: F) -> F: ...
+
+    def queries(self, func_or_query_type: Callable) -> Callable:
         """Register *func* as a ``@queries`` handler on this router.
 
         Supports two forms::
@@ -54,20 +78,34 @@ class QueryRouter:
         signature.
         """
         if _is_query_subclass(func_or_query_type):
-            return self._make_decorator(explicit_query_type=func_or_query_type)
-        return self._register(func=func_or_query_type)
 
-    def _make_decorator[F: Callable](self, explicit_query_type: type[Query]) -> Callable[[F], F]:
-        def decorator(func: F) -> F:
-            return self._register(func=func, explicit_query_type=explicit_query_type)
+            def decorator[F: Callable](func: F) -> F:
+                self._add(QueryAnnotation(func, explicit_query_type=func_or_query_type))
+                return func
 
-        return decorator
+            return decorator
+        self._add(QueryAnnotation(func_or_query_type))
+        return func_or_query_type
 
-    def _register[F: Callable](self, func: F, explicit_query_type: type[Query] | None = None) -> F:
-        if func in self._query_func_annotations_registry:
-            raise QueryRegistrationError(
-                f'Duplicate @queries registration for function {func.__name__!r}.',
-            )
-        annotation = QueryAnnotation(original_func=func, explicit_query_type=explicit_query_type)
-        self._query_func_annotations_registry[func] = annotation
-        return func
+    def _add(self, annotation: QueryAnnotation) -> None:
+        self._merge({annotation.query_type: annotation})
+
+    def include_router(self, router: 'QueryRouter') -> None:
+        """Check the complete bundle before publishing any of it."""
+        self._merge(router.query_annotations)
+
+    def _merge(self, entries: Mapping[type, QueryAnnotation]) -> None:
+        if not entries:
+            return
+        for query_type, annotation in entries.items():
+            func = annotation.original_func
+            if func in self._functions:
+                name = getattr(func, '__name__', type(func).__name__)
+                raise QueryRegistrationError(f'Duplicate @queries registration for function {name!r}.')
+            if query_type in self._entries:
+                raise QueryRegistrationError(
+                    f'Duplicate @queries registration for query type {query_type.__name__!r}.',
+                )
+        self._entries.update(entries)
+        self._functions.update(entry.original_func for entry in entries.values())
+        self._revision += 1
