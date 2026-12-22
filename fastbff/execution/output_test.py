@@ -242,3 +242,62 @@ def test_annotation_matching_preserves_literal_types(app):
         @app.queries(Flag)
         async def flag() -> Literal[True]:
             return True
+
+
+def test_pydantic_generic_output_inside_query_family_retains_type_and_metadata(app):
+    class Envelope[T](BaseModel):
+        value: T
+
+    class Batch[T](Query[Annotated[list[Envelope[T]], Field(min_length=1)]]):
+        pass
+
+    class Get(Batch[int]):
+        pass
+
+    attempts = iter([[], [{'value': 'invalid'}], [{'value': '123'}]])
+
+    @app.queries(Get)
+    async def get() -> list[dict]:
+        return next(attempts)
+
+    async def run():
+        ex = app.finalize()()
+        with pytest.raises(ValidationError):
+            await ex.fetch(Get())
+        with pytest.raises(ValidationError) as caught:
+            await ex.fetch(Get())
+        assert caught.value.errors()[0]['loc'] == (0, 'value')
+        result = await ex.fetch(Get())
+        assert isinstance(result[0], Envelope[int])
+        assert result[0].value == 123
+
+    asyncio.run(run())
+    assert Get.model_fields == {}
+
+
+def test_pydantic_generic_output_supports_reordered_type_parameters(app):
+    class Index[K, V](BaseModel):
+        values: dict[K, V]
+
+    class Fetch[V, K](Query[Index[K, V]]):
+        pass
+
+    class Get(Fetch[str, int]):
+        pass
+
+    @app.queries(Get)
+    async def get() -> Index[int, str]:
+        return Index[int, str](values={1: 'one'})
+
+    assert asyncio.run(app.finalize()().fetch(Get())).values == {1: 'one'}
+
+
+def test_partially_specialized_collections_are_not_concrete_queries(app):
+    from typing import TypeVar
+
+    item = TypeVar('item')
+    with pytest.raises(QueryRegistrationError, match='concrete Query'):
+
+        @app.queries(Query[list[item]])
+        async def unbound() -> list[item]:
+            return []

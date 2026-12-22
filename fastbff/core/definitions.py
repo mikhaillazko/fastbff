@@ -9,6 +9,7 @@ from functools import cached_property
 from typing import Annotated
 from typing import Any
 from typing import TypeGuard
+from typing import TypeVar
 from typing import Union
 from typing import get_args
 from typing import get_origin
@@ -205,7 +206,12 @@ class QueryAnnotation:
             )
 
         expected_return = extract_query_return_type(query_type)
-        if expected_return is None or getattr(query_type, '__parameters__', ()):
+        if (
+            expected_return is None
+            or isinstance(expected_return, TypeVar)
+            or getattr(expected_return, '__parameters__', ())
+            or getattr(query_type, '__parameters__', ())
+        ):
             raise QueryRegistrationError(
                 f'{query_type.__name__} must declare a concrete Query[T] or EntityQuery[K, V] output.',
             )

@@ -1,11 +1,33 @@
 from collections.abc import Iterable
 from typing import Any
 from typing import ClassVar
+from typing import Generic
+from typing import get_args
 from typing import get_origin
 
 from pydantic import BaseModel
+from pydantic import ConfigDict
 from pydantic import ValidationInfo
 from pydantic import field_validator
+
+
+def _specialize_output(parameters: tuple[Any, ...], output: Any, args: tuple[Any, ...]) -> Any:
+    """Apply a query family's type arguments, even inside Pydantic models.
+
+    An intermediate model such as Page[T] can have an empty __parameters__
+    tuple. Let Pydantic specialize a temporary field using the query's own
+    parameter order. A tuple wrapper preserves top-level Annotated metadata.
+    No field is added to the query's schema or instances.
+    """
+
+    class Output(BaseModel, Generic[parameters]):
+        model_config = ConfigDict(defer_build=True, arbitrary_types_allowed=True)
+        __annotations__ = {'value': tuple[output]}
+
+    bound = Output[args]
+    if not isinstance(bound, type) or not issubclass(bound, BaseModel):
+        raise TypeError('Cannot specialize a recursive query output.')
+    return get_args(bound.model_fields['value'].annotation)[0]
 
 
 class Query[T](BaseModel):
@@ -36,20 +58,18 @@ class Query[T](BaseModel):
         specialized = super().__class_getitem__(typevar_values)
         if not isinstance(specialized, type) or not issubclass(specialized, Query) or specialized is cls:
             return specialized
+        if '__query_return_type__' in vars(specialized):
+            return specialized  # Pydantic returned a previously specialized class.
         args = typevar_values if isinstance(typevar_values, tuple) else (typevar_values,)
         if cls is Query:
             output = args[0]
+        elif cls is EntityQuery:
+            output = cls.__query_return_type__[args]
         else:
-            # E.g. EntityQuery[K, V] inherits dict[K, V] and a user-defined
-            # Page[T] may inherit list[T]. Apply the generic's own parameter
-            # order, which can differ from the query's parameter order.
             output = cls.__query_return_type__
-            replacements = dict(zip(getattr(cls, '__parameters__', ()), args, strict=False))
-            variables = getattr(output, '__parameters__', ())
-            if variables:
-                output = output[tuple(replacements.get(v, v) for v in variables)]
-            elif any(output is p for p in replacements):
-                output = replacements[output]
+            parameters = getattr(cls, '__parameters__', ())
+            if parameters:
+                output = _specialize_output(parameters, output, args)
         specialized.__query_return_type__ = type(None) if output is None else output
         return specialized
 

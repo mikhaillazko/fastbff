@@ -33,7 +33,7 @@ records the reason, the behavior to expect and how it was checked. Follow
 - [x] A3b Separate declared fields from extras in cache identity
 - [x] A6b Make entity ID inputs reusable and validate their shape
 - [x] A4b Accept typed rows and constraints nested inside output containers
-- [ ] A12b Verify output types involving generic Pydantic response models
+- [x] A12b Verify output types involving generic Pydantic response models
 - [ ] A19 Update the public guide and verify distributions
 
 ## Decisions and evidence
@@ -327,6 +327,16 @@ for validation. Check real Mapping subclasses so both standard and
 typing_extensions TypedDict rows work. Keep mismatched shapes, keys and
 Literal values invalid. All 15 output tests passed on the minimum stack
 and locked Python 3.12 and 3.14.
+
+### A12b · Pydantic response generics
+
+A nested Pydantic generic may expose an empty __parameters__ tuple before
+its type is fully bound. Specialize a temporary Pydantic field in the
+query family's parameter order and read the concrete type from model_fields.
+A tuple wrapper keeps Annotated constraints intact. No hidden fields appear
+on user queries. Reuse Pydantic's specialized class and reject unbound
+collection arguments at registration. All 18 output tests passed on the
+minimum stack and locked Python 3.12 and 3.14.
 
 ## Other backlog
 
