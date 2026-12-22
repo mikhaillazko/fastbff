@@ -57,3 +57,7 @@ class ResolveError(FastBFFError, ValueError):
 
 class QueryCycleError(FastBFFError, RuntimeError):
     """A query would need to wait for its own unfinished result."""
+
+
+class UnstubbedQueryError(FastBFFError, AssertionError):
+    """A strict mock received a query without an explicit stub."""

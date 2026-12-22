@@ -22,7 +22,7 @@ records the reason, the behavior to expect and how it was checked. Follow
 - [x] A12a Capture concrete output types at generic specialization
 - [x] A12 Freeze the execution plan and isolate the FastAPI adapter
 - [x] A13 Scope dependency providers to endpoint queries
-- [ ] A14 Add strict mocks and reset semantics
+- [x] A14 Add strict mocks and reset semantics
 - [ ] A15 Add execution diagnostics and tracing hooks
 - [ ] A16 Organize internal modules and preserve public imports
 - [ ] A17 Exercise large batches, deep graphs and cache properties
@@ -200,6 +200,15 @@ FastAPI's overrides for the provider itself. Both environments passed 159
 project tests plus the 13 review probes. Eleven probes run unchanged. The
 two using the new controls request parallel=True for sibling cancellation
 and executor_for(Number) for dependency isolation.
+
+### A14 · Isolated tests and cache resets
+
+QueryExecutorMock(strict=True) and its create(..., strict=True) factory
+raise UnstubbedQueryError before a real handler can run. Keep the published
+fall-through default for existing partial mocks despite the stricter default
+sketched in ADR 0002. Replacing a stub drops rendered parent results.
+reset_mock() clears stubs, positive and negative caches while preserving
+strictness. Configure stubs between fetches. All 161 locked tests passed.
 
 ## Other backlog
 

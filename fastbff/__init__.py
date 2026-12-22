@@ -45,6 +45,7 @@ from .exceptions import QueryRegistrationError
 from .exceptions import RegistrationError
 from .exceptions import ResolveError
 from .exceptions import ResolveRegistrationError
+from .exceptions import UnstubbedQueryError
 from .query_executor.query import EntityQuery
 from .query_executor.query import Query
 from .query_executor.query_executor import QueryExecutor
@@ -80,4 +81,5 @@ __all__ = [
     'RegistrationError',
     'ResolveError',
     'ResolveRegistrationError',
+    'UnstubbedQueryError',
 ]
