@@ -12,7 +12,6 @@ from typing import TypeGuard
 from typing import Union
 from typing import get_args
 from typing import get_origin
-from typing import is_typeddict
 
 from pydantic import BaseModel
 from pydantic import PydanticSchemaGenerationError
@@ -54,11 +53,36 @@ def _without_metadata(t: Any) -> Any:
     return get_args(t)[0] if get_origin(t) is Annotated else t
 
 
+def _same_type(actual: Any, expected: Any) -> bool:
+    """Compare handler hints without the query's nested validation constraints."""
+    expected = _without_metadata(expected)
+    if actual == expected:
+        return True
+    origin = get_origin(expected)
+    args, required = get_args(actual), get_args(expected)
+    if not required or len(args) != len(required):
+        return False
+    if origin in (Union, builtin_types.UnionType):
+        return (
+            get_origin(actual) in (Union, builtin_types.UnionType)
+            and all(any(_same_type(a, b) for a in args) for b in required)
+            and all(any(_same_type(a, b) for b in required) for a in args)
+        )
+    # Literal and other special forms carry values, which can compare equal
+    # across unrelated types. Those forms require the exact match above.
+    return (
+        isinstance(origin, type)
+        and get_origin(actual) is origin
+        and all(_same_type(a, b) for a, b in zip(args, required, strict=True))
+    )
+
+
 def _can_supply_rows(actual: Any, expected: Any) -> bool:
     """Allow raw mappings only at a matching DTO position."""
+    expected = _without_metadata(expected)
     if actual != _strip_none(actual) and expected == _strip_none(expected):
         return False
-    actual, expected = _strip_none(actual), _strip_none(expected)
+    actual, expected = _strip_none(actual), _without_metadata(_strip_none(expected))
     if get_origin(expected) in (list, dict):
         if get_origin(expected) != get_origin(actual):
             return False
@@ -66,13 +90,16 @@ def _can_supply_rows(actual: Any, expected: Any) -> bool:
         return bool(
             raw_args
             and output_args
-            and raw_args[:-1] == output_args[:-1]
+            and len(raw_args) == len(output_args)
+            and (len(raw_args) == 1 or _same_type(raw_args[0], output_args[0]))
             and _can_supply_rows(raw_args[-1], output_args[-1])
         )
+    row_type = get_origin(actual) or actual
     return (
         isinstance(expected, type)
         and issubclass(expected, BaseModel)
-        and (is_typeddict(actual) or (get_origin(actual) or actual) in (dict, Mapping))
+        and isinstance(row_type, type)
+        and issubclass(row_type, Mapping)
     )
 
 
@@ -182,8 +209,7 @@ class QueryAnnotation:
             raise QueryRegistrationError(
                 f'{query_type.__name__} must declare a concrete Query[T] or EntityQuery[K, V] output.',
             )
-        target = _without_metadata(expected_return)
-        if return_type != target and not _can_supply_rows(return_type, target):
+        if not _same_type(return_type, expected_return) and not _can_supply_rows(return_type, expected_return):
             raise QueryRegistrationError(
                 f'@queries {handler_name}: return type {return_type} '
                 f'does not match {query_type.__name__}[{expected_return}]',

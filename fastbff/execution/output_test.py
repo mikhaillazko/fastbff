@@ -185,3 +185,60 @@ def test_unbound_output_rejected_at_registration(app):
         @app.queries(Unbound)
         async def unknown() -> int:
             return 1
+
+
+def test_nested_constraints_apply_to_outputs_after_annotation_matching(app):
+    positive = Annotated[int, Field(gt=0)]
+
+    class Counts(Query[dict[str, list[positive | None]]]):
+        pass
+
+    @app.queries(Counts)
+    async def counts() -> dict[str, list[int | None]]:
+        return {'total': [None, -1]}
+
+    with pytest.raises(ValidationError) as caught:
+        asyncio.run(app.finalize()().fetch(Counts()))
+    assert caught.value.errors()[0]['loc'] == ('total', 1)
+
+
+def test_typed_dict_backport_can_supply_constrained_model_rows(app):
+    from typing_extensions import TypedDict as BackportTypedDict
+
+    class Raw(BackportTypedDict):
+        id: str
+
+    class Page(Query[list[Annotated[_User, Field(description='Member')]]]):
+        pass
+
+    @app.queries(Page)
+    async def rows() -> list[Raw]:
+        return [{'id': '23'}]
+
+    assert asyncio.run(app.finalize()().fetch(Page())) == [_User(id=23)]
+
+
+def test_nested_constraint_matching_preserves_key_and_value_types(app):
+    positive = Annotated[int, Field(gt=0)]
+
+    class Counts(Query[dict[str, list[positive | None]]]):
+        pass
+
+    with pytest.raises(QueryRegistrationError, match='does not match'):
+
+        @app.queries(Counts)
+        async def counts() -> dict[int, list[str | None]]:
+            raise AssertionError
+
+
+def test_annotation_matching_preserves_literal_types(app):
+    from typing import Literal
+
+    class Flag(Query[Literal[1]]):
+        pass
+
+    with pytest.raises(QueryRegistrationError, match='does not match'):
+
+        @app.queries(Flag)
+        async def flag() -> Literal[True]:
+            return True

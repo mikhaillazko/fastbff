@@ -32,7 +32,7 @@ records the reason, the behavior to expect and how it was checked. Follow
 - [x] A18c Close database and HTTP test resources on every path
 - [x] A3b Separate declared fields from extras in cache identity
 - [x] A6b Make entity ID inputs reusable and validate their shape
-- [ ] A4b Accept typed rows and constraints nested inside output containers
+- [x] A4b Accept typed rows and constraints nested inside output containers
 - [ ] A12b Verify output types involving generic Pydantic response models
 - [ ] A19 Update the public guide and verify distributions
 
@@ -318,6 +318,15 @@ Iterable fields of EntityQuery as tuples during field validation. Invalid
 items now fail at construction and dispatch can reuse frozen inputs
 across executors. The 13 entity tests passed on the minimum stack and
 locked Python 3.12 and 3.14.
+
+### A4b · Nested output annotations
+
+Handler introspection strips Annotated recursively. Compare the underlying
+types at each container position while retaining the complete query type
+for validation. Check real Mapping subclasses so both standard and
+typing_extensions TypedDict rows work. Keep mismatched shapes, keys and
+Literal values invalid. All 15 output tests passed on the minimum stack
+and locked Python 3.12 and 3.14.
 
 ## Other backlog
 
