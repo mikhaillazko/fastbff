@@ -30,6 +30,10 @@ records the reason, the behavior to expect and how it was checked. Follow
 - [x] A18b Exercise new FastAPI dependency lifetimes and concurrency
 - [x] A18 Verify FastAPI compatibility and expand CI coverage
 - [x] A18c Close database and HTTP test resources on every path
+- [x] A3b Separate declared fields from extras in cache identity
+- [ ] A6b Make entity ID inputs reusable and validate their shape
+- [ ] A4b Accept typed rows and constraints nested inside output containers
+- [ ] A12b Verify output types involving generic Pydantic response models
 - [ ] A19 Update the public guide and verify distributions
 
 ## Decisions and evidence
@@ -297,6 +301,14 @@ listeners and use TestClient contexts. Make resource and unraisable
 warnings test failures. Python 3.13 and 3.14 passed 180 tests without the
 warnings. The minimum stack passed 173 with seven skips and third-party
 deprecation warnings from the older HTTP stack.
+
+### A3b · Alias and extra-field collisions
+
+An alias can populate a field while an extra with the field's Python name
+coexists. Merging both dictionaries let a fixed extra hide a changing
+tenant. Preserve them as separate values for every nested model and handle
+read-only mappings by content and type. All 35 cache and property tests
+passed on the minimum stack and locked Python 3.12 and 3.14.
 
 ## Other backlog
 

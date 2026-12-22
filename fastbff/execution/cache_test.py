@@ -569,3 +569,38 @@ def test_entity_cancellation_and_retry(cancel_owner):
         assert len(calls) == (2 if cancel_owner else 1)
 
     asyncio.run(scenario())
+
+
+def test_extras_cannot_mask_a_declared_discriminator_at_any_depth(app):
+    class Filters(BaseModel, extra='allow'):
+        tenant: str = Field(alias='tenantId')
+
+    class Get(Query[str], extra='allow'):
+        region: str = Field(alias='regionId')
+        filters: Filters
+
+    @app.queries
+    async def get(q: Get) -> str:
+        return f'{q.region}/{q.filters.tenant}/{q.model_extra["region"]}'
+
+    async def run():
+        ex = app.finalize()()
+        results = []
+        for region, tenant, extra in [('us', '1', 'x'), ('eu', '1', 'x'), ('eu', '2', 'x'), ('eu', '2', 'y')]:
+            scope = Filters(tenantId=tenant, tenant='ignored')
+            results.append(await ex.fetch(Get(regionId=region, region=extra, filters=scope)))
+        return results
+
+    assert asyncio.run(run()) == ['us/1/x', 'eu/1/x', 'eu/2/x', 'eu/2/y']
+
+
+def test_read_only_mappings_preserve_runtime_type_and_contents():
+    from types import MappingProxyType
+
+    raw = {'a': [1, 2]}
+    view = MappingProxyType(raw)
+    key = _to_hashable(view)
+    assert key != _to_hashable(raw)
+    assert key == _to_hashable(MappingProxyType({'a': [1, 2]}))
+    raw['a'].append(3)
+    assert _to_hashable(view) != key

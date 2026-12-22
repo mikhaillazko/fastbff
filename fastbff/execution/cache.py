@@ -2,6 +2,7 @@ import asyncio
 from collections.abc import Awaitable
 from collections.abc import Callable
 from collections.abc import Generator
+from collections.abc import Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import fields
@@ -119,9 +120,7 @@ class QueryCache:
     def query_key(self, query: Query, ids_field: str | None = None) -> tuple:
         identity = query.cache_key()
         if identity is NotImplemented:
-            identity = _model_values(query)
-            if ids_field is not None:
-                identity.pop(ids_field)
+            identity = _model_values(query, omit=ids_field)
         return self.build_key(type(query), identity)
 
     async def get_or_call(
@@ -195,12 +194,10 @@ class QueryCache:
         return {key: entities[token] for token, key in requested.items() if entities[token] is not MISSING}
 
 
-def _model_values(model: BaseModel) -> dict[str, Any]:
-    """Read actual fields, including excluded values, without calling serializers."""
-    values = {name: getattr(model, name) for name in type(model).model_fields}
-    if model.model_extra:
-        values.update(model.model_extra)
-    return values
+def _model_values(model: BaseModel, *, omit: str | None = None) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """Keep aliases and extras separate. An extra can have the same name as a field."""
+    values = {name: getattr(model, name) for name in type(model).model_fields if name != omit}
+    return values, model.model_extra
 
 
 def _to_hashable(v: Any) -> tuple:
@@ -210,10 +207,10 @@ def _to_hashable(v: Any) -> tuple:
         return kind, tuple(_to_hashable(i) for i in v)
     if isinstance(v, (set, frozenset)):
         return kind, frozenset(_to_hashable(i) for i in v)
-    if isinstance(v, dict):
-        return kind, frozenset((_to_hashable(k), _to_hashable(val)) for k, val in v.items())
     if isinstance(v, BaseModel):
         return kind, _to_hashable(_model_values(v))
+    if isinstance(v, Mapping):
+        return kind, frozenset((_to_hashable(k), _to_hashable(val)) for k, val in v.items())
     if is_dataclass(v) and not isinstance(v, type):
         return kind, tuple((f.name, _to_hashable(getattr(v, f.name))) for f in fields(v))
     try:
