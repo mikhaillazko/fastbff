@@ -25,7 +25,7 @@ records the reason, the behavior to expect and how it was checked. Follow
 - [x] A14 Add strict mocks and reset semantics
 - [x] A15 Add execution diagnostics and tracing hooks
 - [x] A16 Organize internal modules and preserve public imports
-- [ ] A17 Exercise large batches, deep graphs and cache properties
+- [x] A17 Exercise large batches, deep graphs and cache properties
 - [ ] A18 Verify FastAPI compatibility and expand CI coverage
 - [ ] A19 Update the public guide and verify distributions
 
@@ -232,6 +232,16 @@ import paths as aliases to the same implementations. Internal reflection,
 plan and DI helper signatures are not a supported API. Both environments
 passed 169 tests plus the review probes, including a clean interpreter
 test of the optional imports. Both local type checkers passed.
+
+### A17 · Property and scale checks
+
+Add Hypothesis only to the development group. Generated nested values test
+cache identity, and overlapping batches test tenant separation, deduplication
+and negative caching. Count backend work instead of setting CI time limits.
+A 10,000-row page with duplicate keys and one missing key issued one batch
+of 251 distinct IDs. An 80-level tree reused four entity results. A route
+selecting two of 250 handlers invoked just those two dependencies in
+registration order. Both environments passed 174 tests.
 
 ## Other backlog
 
