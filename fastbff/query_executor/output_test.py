@@ -140,3 +140,48 @@ def test_mixed_and_optional_resolve_rows_and_mapping_values(app):
         assert await ex.fetch(Lookup(ids={4})) == {4: Team(owner=_User(id=4))}
 
     asyncio.run(scenario())
+
+
+def test_output_specialization_follows_query_families(app):
+    class Page[T](Query[list[T]]):
+        pass
+
+    class Users(Page[_User]):
+        pass
+
+    class Index[V, K](Query[dict[K, V]]):
+        pass
+
+    class Empty(Query[None]):
+        pass
+
+    @app.queries(Users)
+    async def users() -> list[dict]:
+        return [{'id': 1}]
+
+    @app.queries(Index[str, int])
+    async def index() -> dict[int, str]:
+        return {1: 'v'}
+
+    @app.queries(Empty)
+    async def nothing() -> None:
+        return None
+
+    async def scenario():
+        ex = app.finalize()()
+        assert await ex.fetch(Users()) == [_User(id=1)]
+        assert await ex.fetch(Index[str, int]()) == {1: 'v'}
+        assert await ex.fetch(Empty()) is None
+
+    asyncio.run(scenario())
+
+
+def test_unbound_output_rejected_at_registration(app):
+    class Unbound(Query):
+        pass
+
+    with pytest.raises(QueryRegistrationError, match='concrete Query'):
+
+        @app.queries(Unbound)
+        async def unknown() -> int:
+            return 1

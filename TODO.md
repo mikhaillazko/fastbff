@@ -19,6 +19,7 @@ records the reason, the behavior to expect and how it was checked. Follow
 - [x] A9 Join sibling resolvers on errors and cancellation
 - [x] A10 Make handler and router registration atomic
 - [x] A11 Compile recursive response models without mutating DTO classes
+- [x] A12a Capture concrete output types at generic specialization
 - [ ] A12 Freeze the execution plan and isolate the FastAPI adapter
 - [ ] A13 Scope dependency providers to endpoint queries
 - [ ] A14 Add strict mocks and reset semantics
@@ -165,6 +166,15 @@ application models. Render in field order, preserve defaults, support
 string validation aliases, and track row ancestors separately so shared
 subtrees work and cyclic input fails. All 143 locked tests passed, including
 plain trees, back edges, aliases, cycles and incomplete forward references.
+
+### A12a · Generic contracts
+
+Delegate specialization to BaseModel and capture the public Python type
+arguments at subscription time. This removes the MRO scan of Pydantic's
+private generic metadata. Reject unbound output types and handle Query[None],
+ordinary inherited collections and reordered type parameters. Both test
+environments passed 145 tests. Static checks also confirmed that decorators
+preserve handler types and fetch infers model and entity mapping results.
 
 ## Other backlog
 

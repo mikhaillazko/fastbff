@@ -7,10 +7,8 @@ from pydantic import BaseModel
 class Query[T](BaseModel):
     """Typed query object. ``T`` is the return type of the registered handler.
 
-    The return type is recovered from Pydantic's own
-    ``__pydantic_generic_metadata__`` and exposed as
-    :attr:`__query_return_type__` on each concrete subclass — no module-level
-    state, no ``id()``-keyed registries.
+    Capture the output type when the generic is specialized. Concrete
+    subclasses inherit it, including entities and generic query families.
 
     A plain ``Query[T]`` gets **call-level** caching (keyed by handler + args).
     To opt into **entity-level** caching (overlapping id sets share cached
@@ -29,28 +27,27 @@ class Query[T](BaseModel):
         """
         return NotImplemented
 
-    def __init_subclass__(cls, **kwargs: Any) -> None:
-        super().__init_subclass__(**kwargs)
-        return_type = cls._resolve_query_return_type()
-        if return_type is not None:
-            cls.__query_return_type__ = return_type
-
-    @classmethod
-    def _resolve_query_return_type(cls) -> Any:
-        """Walk the MRO for a parametrized ``Query[T]`` and return ``T``.
-
-        Uses Pydantic's ``__pydantic_generic_metadata__['args']`` populated when
-        ``Query[...]`` is subscripted. Returns ``None`` for the base ``Query``
-        itself or for un-parametrised subclasses.
-        """
-        for base in cls.__mro__:
-            metadata = getattr(base, '__pydantic_generic_metadata__', None)
-            if not metadata:
-                continue
-            args = metadata.get('args')
-            if args:
-                return args[0]
-        return None
+    def __class_getitem__(cls, typevar_values: Any) -> Any:
+        """Delegate class creation to Pydantic and retain the Python type argument."""
+        specialized = super().__class_getitem__(typevar_values)
+        if not isinstance(specialized, type) or specialized is cls:
+            return specialized
+        args = typevar_values if isinstance(typevar_values, tuple) else (typevar_values,)
+        if cls is Query:
+            output = args[0]
+        else:
+            # E.g. EntityQuery[K, V] inherits dict[K, V] and a user-defined
+            # Page[T] may inherit list[T]. Apply the generic's own parameter
+            # order, which can differ from the query's parameter order.
+            output = cls.__query_return_type__
+            replacements = dict(zip(getattr(cls, '__parameters__', ()), args, strict=False))
+            variables = getattr(output, '__parameters__', ())
+            if variables:
+                output = output[tuple(replacements.get(v, v) for v in variables)]
+            elif any(output is p for p in replacements):
+                output = replacements[output]
+        specialized.__query_return_type__ = type(None) if output is None else output
+        return specialized
 
 
 class EntityQuery[K, V](Query[dict[K, V]]):
@@ -73,14 +70,3 @@ class EntityQuery[K, V](Query[dict[K, V]]):
     call-level caching only, so adding an unrelated iterable field never
     silently changes cache semantics.
     """
-
-    @classmethod
-    def _resolve_query_return_type(cls) -> Any:
-        for base in cls.__mro__:
-            metadata = getattr(base, '__pydantic_generic_metadata__', None)
-            if not metadata:
-                continue
-            args = metadata.get('args')
-            if args and len(args) == 2:
-                return dict[args[0], args[1]]
-        return None

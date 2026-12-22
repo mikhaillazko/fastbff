@@ -150,7 +150,11 @@ class QueryAnnotation:
 
         self.query_type: type[Query] = query_type
         expected_return = extract_query_return_type(self.query_type)
-        self.output_type = expected_return if expected_return is not None else self.return_type
+        if expected_return is None or getattr(self.query_type, '__parameters__', ()):
+            raise QueryRegistrationError(
+                f'{self.query_type.__name__} must declare a concrete Query[T] or EntityQuery[K, V] output.',
+            )
+        self.output_type = expected_return
         target = _without_metadata(self.output_type)
         if self.return_type != target and not _can_supply_rows(self.return_type, target):
             raise QueryRegistrationError(
