@@ -8,11 +8,11 @@ from inspect import isgeneratorfunction
 from inspect import signature
 from types import MappingProxyType
 
+from fastbff.core.definitions import QueryAnnotation
 from fastbff.events import Observer
 from fastbff.exceptions import QueryNotRegisteredError
 from fastbff.exceptions import QueryRegistrationError
 from fastbff.exceptions import ResolveRegistrationError
-from fastbff.query_executor.query_annotation import QueryAnnotation
 
 from .bindings import HandlerBindings
 

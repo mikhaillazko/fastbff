@@ -24,7 +24,7 @@ records the reason, the behavior to expect and how it was checked. Follow
 - [x] A13 Scope dependency providers to endpoint queries
 - [x] A14 Add strict mocks and reset semantics
 - [x] A15 Add execution diagnostics and tracing hooks
-- [ ] A16 Organize internal modules and preserve public imports
+- [x] A16 Organize internal modules and preserve public imports
 - [ ] A17 Exercise large batches, deep graphs and cache properties
 - [ ] A18 Verify FastAPI compatibility and expand CI coverage
 - [ ] A19 Update the public guide and verify distributions
@@ -220,6 +220,18 @@ on the loop and must return quickly. Log ordinary observer failures by
 class and keep the original dispatch outcome. Add query and field names
 as notes on the original exceptions. Both environments passed 167 tests,
 including partial batches, negative hits, cancellations and observer errors.
+
+### A16 · Module boundaries and import compatibility
+
+Keep declarations, the registry and compilation in core. Execution owns
+invocation, the request cache and dispatch. Composition uses a small
+ResolutionContext protocol and imports no executor implementation.
+Integrations owns the FastAPI and SQLAlchemy adapters. Standalone queries
+load neither framework. Keep fastbff, fastbff.sqlalchemy and existing class
+import paths as aliases to the same implementations. Internal reflection,
+plan and DI helper signatures are not a supported API. Both environments
+passed 169 tests plus the review probes, including a clean interpreter
+test of the optional imports. Both local type checkers passed.
 
 ## Other backlog
 

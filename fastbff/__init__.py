@@ -36,26 +36,27 @@ Exceptions
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _version
 
+from fastbff.core.query import EntityQuery
+from fastbff.core.query import Query
+from fastbff.core.registry import QueryRouter
+from fastbff.events import ExecutionEvent
+from fastbff.events import QueryEvent
+from fastbff.events import ResolveEvent
+from fastbff.exceptions import CacheKeyError
+from fastbff.exceptions import FastBFFError
+from fastbff.exceptions import QueryCycleError
+from fastbff.exceptions import QueryNotRegisteredError
+from fastbff.exceptions import QueryRegistrationError
+from fastbff.exceptions import RegistrationError
+from fastbff.exceptions import ResolveError
+from fastbff.exceptions import ResolveRegistrationError
+from fastbff.exceptions import UnstubbedQueryError
+from fastbff.execution.executor import QueryExecutor
+from fastbff.execution.executor import SyncQueryExecutor
+
 from .app import FastBFF
-from .events import ExecutionEvent
-from .events import QueryEvent
-from .events import ResolveEvent
-from .exceptions import CacheKeyError
-from .exceptions import FastBFFError
-from .exceptions import QueryCycleError
-from .exceptions import QueryNotRegisteredError
-from .exceptions import QueryRegistrationError
-from .exceptions import RegistrationError
-from .exceptions import ResolveError
-from .exceptions import ResolveRegistrationError
-from .exceptions import UnstubbedQueryError
-from .query_executor.query import EntityQuery
-from .query_executor.query import Query
-from .query_executor.query_executor import QueryExecutor
-from .query_executor.query_executor import SyncQueryExecutor
-from .query_executor.query_executor_mock import QueryExecutorMock
-from .resolve import Resolve
-from .router import QueryRouter
+from .composition.plan import Resolve
+from .testing import QueryExecutorMock
 
 try:
     __version__ = _version('fastbff')

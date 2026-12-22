@@ -1,8 +1,8 @@
-from .query import EntityQuery
-from .query import Query
-from .query_executor import QueryExecutor
-from .query_executor import SyncQueryExecutor
-from .query_executor_mock import QueryExecutorMock
+from fastbff.core.query import EntityQuery
+from fastbff.core.query import Query
+from fastbff.execution.executor import QueryExecutor
+from fastbff.execution.executor import SyncQueryExecutor
+from fastbff.testing import QueryExecutorMock
 
 __all__ = [
     'EntityQuery',

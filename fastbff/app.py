@@ -17,19 +17,16 @@ from typing import get_origin
 from typing import overload
 from weakref import WeakSet
 
-from .core.compiler import select_queries
-from .di import build_provide_query_executor
-from .di import build_sync_provider
-from .di import provide_sync_query_executor
-from .events import Observer
-from .events import check_observer
-from .exceptions import QueryNotRegisteredError
-from .query_executor.query import Query
-from .query_executor.query_annotation import QueryAnnotation
-from .query_executor.query_executor import QueryExecutor
-from .query_executor.query_executor import SyncQueryExecutor
-from .router import QueryDecorator
-from .router import QueryRouter
+from fastbff.core.compiler import select_queries
+from fastbff.core.definitions import QueryAnnotation
+from fastbff.core.query import Query
+from fastbff.core.registry import QueryDecorator
+from fastbff.core.registry import QueryRouter
+from fastbff.events import Observer
+from fastbff.events import check_observer
+from fastbff.exceptions import QueryNotRegisteredError
+from fastbff.execution.executor import QueryExecutor
+from fastbff.execution.executor import SyncQueryExecutor
 
 
 class FastBFF:
@@ -138,6 +135,9 @@ class FastBFF:
         self,
         roots: frozenset[type[Query]],
     ) -> tuple[Callable[..., QueryExecutor], Callable[..., SyncQueryExecutor]]:
+        from .integrations.fastapi import build_provide_query_executor
+        from .integrations.fastapi import build_sync_provider
+
         # Registrations are append-only. A successfully compiled closure
         # cannot change when unrelated handlers are added later.
         if roots not in self._scoped:
@@ -167,6 +167,9 @@ class FastBFF:
         in :attr:`dependency_overrides`, preserving explicit overrides. Mount
         again to install a rebuilt graph on an existing FastAPI application.
         """
+        from .integrations.fastapi import build_provide_query_executor
+        from .integrations.fastapi import provide_sync_query_executor
+
         if self._provide_query_executor is not None and self._finalized_for == self._router.revision:
             return self._provide_query_executor
 

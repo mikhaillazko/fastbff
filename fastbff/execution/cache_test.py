@@ -18,8 +18,8 @@ from pydantic import field_serializer
 
 from fastbff import Query
 from fastbff.exceptions import CacheKeyError
-from fastbff.query_executor.query_cache import QueryCache
-from fastbff.query_executor.query_cache import _to_hashable
+from fastbff.execution.cache import QueryCache
+from fastbff.execution.cache import _to_hashable
 
 
 def _handler() -> None: ...
