@@ -53,3 +53,7 @@ class CacheKeyError(FastBFFError, TypeError):
 
 class ResolveError(FastBFFError, ValueError):
     """Raised when a relation cannot be matched to the keys of a raw row."""
+
+
+class QueryCycleError(FastBFFError, RuntimeError):
+    """A query would need to wait for its own unfinished result."""

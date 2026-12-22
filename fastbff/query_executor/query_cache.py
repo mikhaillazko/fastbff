@@ -1,6 +1,9 @@
 import asyncio
 from collections.abc import Awaitable
 from collections.abc import Callable
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import fields
 from dataclasses import is_dataclass
 from typing import Any
@@ -8,6 +11,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from fastbff.exceptions import CacheKeyError
+from fastbff.exceptions import QueryCycleError
 
 from .query import Query
 
@@ -17,6 +21,73 @@ class _Missing:
 
 
 MISSING = _Missing()
+
+
+class _Flight:
+    """One producer and its subscribers, shared by call and entity caching.
+
+    Track dependencies between unfinished results, rather than tasks. A
+    child task inherits its producer via ContextVar, so cycles through
+    gather or parallel render branches are detected as well.
+    """
+
+    def __init__(self) -> None:
+        self.future: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
+        self.waiting: dict[_Flight, int] = {}
+
+    def _reaches(self, other: '_Flight') -> bool:
+        stack: list[_Flight] = [self]
+        seen = set()
+        while stack:
+            current = stack.pop()
+            if current is other:
+                return True
+            if current not in seen and not current.future.done():
+                seen.add(current)
+                stack.extend(current.waiting)
+        return False
+
+    @contextmanager
+    def _link(self) -> Iterator[None]:
+        parent = _producer.get()
+        if parent is None or parent.future.done() or self.future.done():
+            yield
+            return
+        if self._reaches(parent):
+            raise QueryCycleError('Cyclic query dependency. A fetch would wait for its own unfinished result.')
+        # Multiple sibling fields may depend on the same in-flight query.
+        parent.waiting[self] = parent.waiting.get(self, 0) + 1
+        try:
+            yield
+        finally:
+            parent.waiting[self] -= 1
+            if not parent.waiting[self]:
+                del parent.waiting[self]
+
+    async def wait(self) -> Any:
+        with self._link():
+            return await asyncio.shield(self.future)
+
+    async def run(self, fetcher: Callable[[], Awaitable[Any]]) -> Any:
+        with self._link():
+            token = _producer.set(self)
+            try:
+                result = await fetcher()
+            except asyncio.CancelledError:
+                self.future.cancel()
+                raise
+            except BaseException as exc:
+                self.future.set_exception(exc)
+                self.future.exception()  # mark retrieved even when there are no subscribers
+                raise
+            else:
+                self.future.set_result(result)
+                return result
+            finally:
+                _producer.reset(token)
+
+
+_producer = ContextVar[_Flight | None]('fastbff_producer', default=None)
 
 
 class QueryCache:
@@ -37,7 +108,7 @@ class QueryCache:
 
     def __init__(self) -> None:
         self._call_cache: dict[tuple, Any] = {}
-        self._call_inflight: dict[tuple, asyncio.Future] = {}
+        self._call_inflight: dict[tuple, _Flight] = {}
         self._entity_cache: dict[tuple, dict[Any, Any]] = {}
         self._entity_locks: dict[tuple, asyncio.Lock] = {}
 
@@ -67,25 +138,15 @@ class QueryCache:
             return self._call_cache[key]
         inflight = self._call_inflight.get(key)
         if inflight is not None:
-            return await inflight
+            return await inflight.wait()
 
-        loop = asyncio.get_running_loop()
-        future: asyncio.Future = loop.create_future()
-        self._call_inflight[key] = future
+        flight = self._call_inflight[key] = _Flight()
         try:
-            result = await fetcher()
-        except BaseException as exc:
-            self._call_inflight.pop(key, None)
-            if not future.done():
-                future.set_exception(exc)
-            future.exception()  # mark retrieved — awaiters still re-raise via await
-            raise
-        else:
+            result = await flight.run(fetcher)
             self._call_cache[key] = result
-            self._call_inflight.pop(key, None)
-            if not future.done():
-                future.set_result(result)
             return result
+        finally:
+            del self._call_inflight[key]
 
     async def get_or_fetch_entities(
         self,

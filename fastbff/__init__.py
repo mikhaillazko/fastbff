@@ -39,6 +39,7 @@ from importlib.metadata import version as _version
 from .app import FastBFF
 from .exceptions import CacheKeyError
 from .exceptions import FastBFFError
+from .exceptions import QueryCycleError
 from .exceptions import QueryNotRegisteredError
 from .exceptions import QueryRegistrationError
 from .exceptions import RegistrationError
@@ -73,6 +74,7 @@ __all__ = [
     # Exceptions
     'CacheKeyError',
     'FastBFFError',
+    'QueryCycleError',
     'QueryNotRegisteredError',
     'QueryRegistrationError',
     'RegistrationError',

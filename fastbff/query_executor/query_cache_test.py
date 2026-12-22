@@ -408,3 +408,87 @@ def test_cyclic_key_has_actionable_error():
     value.append(value)
     with pytest.raises(CacheKeyError, match='cache_key'):
         QueryCache().build_key(_handler, value)
+
+
+def test_cancelled_waiter_cannot_cancel_other_subscribers():
+    cache = QueryCache()
+
+    async def scenario():
+        start = asyncio.Event()
+        release = asyncio.Event()
+
+        async def handler():
+            start.set()
+            await release.wait()
+            return 7
+
+        def request():
+            return asyncio.create_task(cache.get_or_call(('shared',), handler))
+
+        producer = request()
+        await start.wait()
+        cancelled, other = request(), request()
+        await asyncio.sleep(0)
+        cancelled.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await cancelled
+        release.set()
+        assert await producer == await other == 7
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('cancel', [True, False])
+def test_producer_failure_releases_subscribers_and_permits_retry(cancel):
+    cache = QueryCache()
+
+    async def scenario():
+        start = asyncio.Event()
+        release = asyncio.Event()
+
+        async def handler():
+            start.set()
+            await release.wait()
+            raise ValueError('failed')
+
+        producer = asyncio.create_task(cache.get_or_call(('key',), handler))
+        await start.wait()
+        other = asyncio.create_task(cache.get_or_call(('key',), handler))
+        await asyncio.sleep(0)
+        if cancel:
+            producer.cancel()
+        release.set()
+        outcomes = await asyncio.gather(producer, other, return_exceptions=True)
+        error = asyncio.CancelledError if cancel else ValueError
+        assert all(isinstance(outcome, error) for outcome in outcomes)
+        assert await cache.get_or_call(('key',), lambda: asyncio.sleep(0, result=3)) == 3
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('parallel', [True, False])
+def test_cycle_across_queries_raises_instead_of_waiting_forever(app, parallel):
+    from fastbff import QueryCycleError
+    from fastbff import QueryExecutor
+
+    class Q(Query[int]):
+        k: int
+
+    rendezvous = asyncio.Barrier(2)
+
+    @app.queries
+    async def handler(q: Q, executor: QueryExecutor) -> int:
+        if parallel:
+            await rendezvous.wait()
+        return await executor.fetch(Q(k=1 - q.k))
+
+    async def scenario():
+        executor = app.finalize()()
+        async with asyncio.timeout(3):
+            outcomes = await asyncio.gather(
+                *(executor.fetch(Q(k=i)) for i in range(2 if parallel else 1)),
+                return_exceptions=True,
+            )
+        assert all(isinstance(outcome, QueryCycleError) for outcome in outcomes)
+
+    asyncio.run(scenario())

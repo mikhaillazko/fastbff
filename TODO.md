@@ -14,7 +14,7 @@ records the reason, the behavior to expect and how it was checked. Follow
 - [x] A4 Validate every query output separately from relation resolution
 - [x] A5 Give SQLAlchemy callers truthful raw row types
 - [x] A6 Keep entity keys consistent from planning through merge
-- [ ] A7 Isolate cancellations and detect recursive cache waits
+- [x] A7 Isolate cancellations and detect recursive cache waits
 - [ ] A8 Reserve in-flight entities without holding locks across handlers
 - [ ] A9 Join sibling resolvers on errors and cancellation
 - [ ] A10 Make handler and router registration atomic
@@ -115,6 +115,16 @@ and merge. A field validator that changes the set must use a custom
 resolver. Collection inputs are materialized once, retaining order and
 duplicates. All 121 locked tests and the five relevant external probes
 passed, including a string id resolved against an integer key.
+
+### A7 · Call cache cancellation and cycles
+
+Waiters shield the shared future, so cancelling a subscriber affects
+only that subscriber. Cancelling the producer cancels its subscribers and
+evicts the unfinished work. A retry can execute immediately. Track the
+waits between producers using task-local context and live edges with
+reference counts. Cycles, including those between independently started
+queries, fail with `QueryCycleError` without exposing key data. All 126
+locked tests passed, including sequential and concurrent cycles.
 
 ## Other backlog
 
