@@ -12,7 +12,7 @@ records the reason, the behavior to expect and how it was checked. Follow
 - [x] A2 Define resource ownership and make parallel resolution explicit
 - [x] A3 Preserve cache identity and add custom keys
 - [x] A4 Validate every query output separately from relation resolution
-- [ ] A5 Give SQLAlchemy callers truthful raw row types
+- [x] A5 Give SQLAlchemy callers truthful raw row types
 - [ ] A6 Keep entity keys consistent from planning through merge
 - [ ] A7 Isolate cancellations and detect recursive cache waits
 - [ ] A8 Reserve in-flight entities without holding locks across handlers
@@ -94,6 +94,16 @@ only where the declared output has a corresponding model. Failures retain
 Pydantic's field locations and can be retried. All 109 locked tests passed,
 including wrong cardinality, constrained scalar results, mixed pages,
 optional rows, and a failed multi-entity batch followed by a retry.
+
+### A5 · SQLAlchemy row boundaries
+
+Converter overloads return dictionaries by default. A keyword-only
+`row_type=TeamRaw` validates the raw mapping and gives callers an accurate
+return type. This keeps the old positional or keyword `return_type`
+working with a deprecation warning, without pretending a raw dict is a DTO.
+The sample uses a TypedDict with an integer owner column. All 111 locked
+tests passed, including SQLite projections, malformed columns, empty
+results, legacy calls, and one owner SELECT per page on both routes.
 
 ## Other backlog
 

@@ -6,9 +6,11 @@ without involving the rest of fastbff. The integration test under
 ``@queries`` handler + ``Resolve`` field composition.
 """
 
-from typing import Any
+from typing import TypedDict
 
+import pytest
 from pydantic import BaseModel
+from pydantic import ValidationError
 from sqlalchemy import create_engine
 from sqlalchemy import select
 from sqlalchemy.orm import DeclarativeBase
@@ -46,7 +48,7 @@ def _seeded_session() -> Session:
 def test_execute_all_returns_rows_keyed_by_field_name() -> None:
     converter = SqlalchemyConverter(_seeded_session())
 
-    rows: Any = converter.execute_all(select(_ItemRow.id, _ItemRow.label), list[_ItemDTO])
+    rows = converter.execute_all(select(_ItemRow.id, _ItemRow.label))
 
     assert rows == [{'id': 1, 'label': 'a'}, {'id': 2, 'label': 'b'}]
 
@@ -54,8 +56,8 @@ def test_execute_all_returns_rows_keyed_by_field_name() -> None:
 def test_execute_one_returns_first_row_or_none() -> None:
     converter = SqlalchemyConverter(_seeded_session())
 
-    first: Any = converter.execute_one(select(_ItemRow.id, _ItemRow.label).where(_ItemRow.id == 1), _ItemDTO)
-    missing: Any = converter.execute_one(select(_ItemRow.id, _ItemRow.label).where(_ItemRow.id == 999), _ItemDTO)
+    first = converter.execute_one(select(_ItemRow.id, _ItemRow.label).where(_ItemRow.id == 1))
+    missing = converter.execute_one(select(_ItemRow.id, _ItemRow.label).where(_ItemRow.id == 999))
 
     assert first == {'id': 1, 'label': 'a'}
     assert missing is None
@@ -65,6 +67,31 @@ def test_label_renames_column_to_match_field_name() -> None:
     converter = SqlalchemyConverter(_seeded_session())
 
     statement = select(_ItemRow.id, _ItemRow.label.label('renamed'))
-    rows: Any = converter.execute_all(statement, list[_ItemDTO])
+    rows = converter.execute_all(statement)
 
     assert rows == [{'id': 1, 'renamed': 'a'}, {'id': 2, 'renamed': 'b'}]
+
+
+def test_row_type_validates_mappings_and_distinguishes_empty_results():
+    class Raw(TypedDict):
+        id: int
+        label: str
+
+    converter = SqlalchemyConverter(_seeded_session())
+    statement = select(_ItemRow.id, _ItemRow.label)
+    assert converter.execute_all(statement, row_type=Raw) == [{'id': 1, 'label': 'a'}, {'id': 2, 'label': 'b'}]
+    assert converter.execute_one(statement, row_type=_ItemDTO) == _ItemDTO(id=1, label='a')
+    assert converter.execute_one(statement.where(_ItemRow.id == 0), row_type=Raw) is None
+    with pytest.raises(ValidationError, match='label'):
+        converter.execute_all(select(_ItemRow.id), row_type=Raw)
+
+
+def test_legacy_output_types_still_return_dictionaries():
+    converter = SqlalchemyConverter(_seeded_session())
+    statement = select(_ItemRow.id, _ItemRow.label)
+    with pytest.warns(DeprecationWarning, match='return_type'):
+        assert converter.execute_all(statement, list[_ItemDTO])[0] == {'id': 1, 'label': 'a'}
+    with pytest.warns(DeprecationWarning, match='return_type'):
+        assert converter.execute_one(statement, return_type=_ItemDTO) == {'id': 1, 'label': 'a'}
+    with pytest.raises(TypeError, match='only row_type'):
+        converter.execute_one(statement, _ItemDTO, row_type=_ItemDTO)
