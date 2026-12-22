@@ -15,7 +15,7 @@ records the reason, the behavior to expect and how it was checked. Follow
 - [x] A5 Give SQLAlchemy callers truthful raw row types
 - [x] A6 Keep entity keys consistent from planning through merge
 - [x] A7 Isolate cancellations and detect recursive cache waits
-- [ ] A8 Reserve in-flight entities without holding locks across handlers
+- [x] A8 Reserve in-flight entities without holding locks across handlers
 - [ ] A9 Join sibling resolvers on errors and cancellation
 - [ ] A10 Make handler and router registration atomic
 - [ ] A11 Compile recursive response models without mutating DTO classes
@@ -125,6 +125,16 @@ waits between producers using task-local context and live edges with
 reference counts. Cycles, including those between independently started
 queries, fail with `QueryCycleError` without exposing key data. All 126
 locked tests passed, including sequential and concurrent cycles.
+
+### A8 · Entity reservations
+
+Claim missing ids synchronously and associate each with its batch's
+producer. Disjoint recursive loads can proceed, overlapping calls join
+each shared producer once, and genuine cycles fail. Successful batches
+publish only requested ids and cache absences. Cancellation or failure
+releases reservations. Typed id tokens distinguish separate calls for
+Python-equal keys such as True and 1. All 132 locked tests passed, including
+concurrent overlap, negative caching, retries and disjoint recursion.
 
 ## Other backlog
 

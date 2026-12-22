@@ -125,3 +125,41 @@ def test_changed_entity_keys_do_not_silently_disappear(app):
 
     with pytest.raises(ResolveError, match='changed the collected ids'):
         asyncio.run(app.finalize()().fetch(Get()))
+
+
+def test_handler_can_fetch_disjoint_ids_in_same_bucket(app):
+    from fastbff import QueryExecutor
+
+    @app.queries
+    async def users(q: _Users, executor: QueryExecutor) -> dict[int, str]:
+        if 1 in q.ids:
+            return {1: (await executor.fetch(_Users(ids={2})))[2]}
+        return {2: 'two'}
+
+    async def scenario():
+        return await asyncio.wait_for(app.finalize()().fetch(_Users(ids={1})), timeout=3)
+
+    assert asyncio.run(scenario()) == {1: 'two'}
+
+
+def test_recursive_overlapping_ids_fail_and_release_reservation(app):
+    from fastbff import QueryCycleError
+    from fastbff import QueryExecutor
+
+    calls = 0
+
+    @app.queries
+    async def users(q: _Users, executor: QueryExecutor) -> dict[int, str]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return await executor.fetch(_Users(ids={2}))
+        return {i: str(i) for i in q.ids}
+
+    async def scenario():
+        ex = app.finalize()()
+        with pytest.raises(QueryCycleError):
+            await asyncio.wait_for(ex.fetch(_Users(ids={1, 2})), timeout=3)
+        assert await ex.fetch(_Users(ids={2})) == {2: '2'}
+
+    asyncio.run(scenario())

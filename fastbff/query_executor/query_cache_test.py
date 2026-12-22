@@ -492,3 +492,80 @@ def test_cycle_across_queries_raises_instead_of_waiting_forever(app, parallel):
         assert all(isinstance(outcome, QueryCycleError) for outcome in outcomes)
 
     asyncio.run(scenario())
+
+
+def test_overlapping_entity_calls_reserve_new_ids_before_joining():
+    cache = QueryCache()
+    claimed = []
+    barrier = asyncio.Barrier(2)
+
+    async def fetch(ids):
+        claimed.append(ids)
+        await barrier.wait()
+        return {n: str(n) for n in ids if n != 2}
+
+    async def scenario():
+        async with asyncio.timeout(3):
+            a, b = await asyncio.gather(
+                cache.get_or_fetch_entities(('bucket',), frozenset({1, 2}), fetch),
+                cache.get_or_fetch_entities(('bucket',), frozenset({2, 3}), fetch),
+            )
+            assert a == {1: '1'} and b == {3: '3'}
+            assert await cache.get_or_fetch_entities(('bucket',), frozenset({2}), fetch) == {}
+
+    asyncio.run(scenario())
+    assert claimed == [{1, 2}, {3}]
+
+
+def test_entity_batch_only_publishes_requested_ids_and_preserves_key_types():
+    cache = QueryCache()
+    calls = []
+
+    async def fetch(ids):
+        key = next(iter(ids))
+        calls.append(type(key))
+        return {0: 'unrequested', key: type(key).__name__}
+
+    async def scenario():
+        for key in (1, True, 0):
+            assert await cache.get_or_fetch_entities(('bucket',), frozenset({key}), fetch) == {key: type(key).__name__}
+
+    asyncio.run(scenario())
+    assert calls == [int, bool, int]
+
+
+@pytest.mark.parametrize('cancel_owner', [True, False])
+def test_entity_cancellation_and_retry(cancel_owner):
+    cache = QueryCache()
+
+    async def scenario():
+        started = asyncio.Event()
+        release = asyncio.Event()
+        calls = []
+
+        async def fetch(ids):
+            calls.append(ids)
+            started.set()
+            await release.wait()
+            return {1: 'one'}
+
+        def request():
+            return asyncio.create_task(cache.get_or_fetch_entities(('bucket',), frozenset({1}), fetch))
+
+        owner = request()
+        await started.wait()
+        subscriber = request()
+        other = request()
+        await asyncio.sleep(0)
+        (owner if cancel_owner else subscriber).cancel()
+        release.set()
+        outcomes = await asyncio.gather(owner, subscriber, other, return_exceptions=True)
+        if cancel_owner:
+            assert all(isinstance(outcome, asyncio.CancelledError) for outcome in outcomes)
+        else:
+            assert outcomes[0] == outcomes[2] == {1: 'one'}
+            assert isinstance(outcomes[1], asyncio.CancelledError)
+        assert await request() == {1: 'one'}
+        assert len(calls) == (2 if cancel_owner else 1)
+
+    asyncio.run(scenario())

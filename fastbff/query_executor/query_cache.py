@@ -100,17 +100,15 @@ class QueryCache:
 
     The cache is **loop-native**: every method is a coroutine and all mutations
     happen on the event loop between ``await`` points, so no thread lock is
-    needed. Concurrent identical fetches deduplicate — the call cache shares a
-    single in-flight :class:`asyncio.Future` per key, and the entity cache
-    serialises per bucket with an :class:`asyncio.Lock` — so a backend query is
-    never issued twice for the same key/bucket within a request.
+    needed. A call or a batch of missing IDs shares one in-flight result.
+    Disjoint IDs in the same bucket can progress independently.
     """
 
     def __init__(self) -> None:
         self._call_cache: dict[tuple, Any] = {}
         self._call_inflight: dict[tuple, _Flight] = {}
         self._entity_cache: dict[tuple, dict[Any, Any]] = {}
-        self._entity_locks: dict[tuple, asyncio.Lock] = {}
+        self._entity_inflight: dict[tuple, dict[tuple, _Flight]] = {}
 
     def build_key(self, func: Any, kwargs: Any, *extra: Any) -> tuple:
         try:
@@ -154,23 +152,35 @@ class QueryCache:
         ids: frozenset[Any],
         fetcher: Callable[[frozenset[Any]], Awaitable[dict[Any, Any]]],
     ) -> dict[Any, Any]:
-        """Return a mapping for the requested ids, fetching only those not yet cached.
+        """Claim missing IDs before the first await and join existing batches.
 
-        Serialised per bucket with an :class:`asyncio.Lock` so two overlapping
-        requests never fetch the same missing id twice. Holding an asyncio lock
-        across the awaited fetch is safe — it is cooperative, not a thread lock.
+        There is no lock around user code. The owner publishes only requested
+        entries, including absences, after the whole batch succeeds.
         """
-        lock = self._entity_locks.setdefault(bucket_key, asyncio.Lock())
-        async with lock:
-            entity_map = self._entity_cache.setdefault(bucket_key, {})
-            missing = frozenset(ids - entity_map.keys())
-            if missing:
-                fetched = await fetcher(missing)
-                for key, value in fetched.items():
-                    entity_map.setdefault(key, value)
-                for id_ in missing:
-                    entity_map.setdefault(id_, MISSING)  # Mark as "checked but absent"
-            return {id_: entity_map[id_] for id_ in ids if entity_map.get(id_, MISSING) is not MISSING}
+        entities = self._entity_cache.setdefault(bucket_key, {})
+        pending = self._entity_inflight.setdefault(bucket_key, {})
+        requested = {_to_hashable(key): key for key in ids}
+        missing = {token: key for token, key in requested.items() if token not in entities and token not in pending}
+        waiting = dict.fromkeys(pending[token] for token in requested if token in pending)
+
+        if missing:
+            flight = _Flight()
+            pending.update(dict.fromkeys(missing, flight))
+
+            async def load() -> None:
+                rows = await fetcher(frozenset(missing.values()))
+                fetched = {_to_hashable(key): value for key, value in rows.items()}
+                entities.update({token: fetched.get(token, MISSING) for token in missing})
+
+            try:
+                await flight.run(load)
+            finally:
+                for token in missing:
+                    del pending[token]
+
+        for owner in waiting:
+            await owner.wait()
+        return {key: entities[token] for token, key in requested.items() if entities[token] is not MISSING}
 
 
 def _model_values(model: BaseModel) -> dict[str, Any]:
