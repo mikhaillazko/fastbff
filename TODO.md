@@ -7,7 +7,7 @@ records the reason, the behavior to expect and how it was checked. Follow
 
 ## Progress
 
-- [ ] A0 Restore the reviewed dependency and handler registration guarantees
+- [x] A0 Restore the reviewed dependency and handler registration guarantees
 - [ ] A1 Prevent synchronous worker pool starvation
 - [ ] A2 Define resource ownership and make parallel resolution explicit
 - [ ] A3 Preserve cache identity and add custom keys
@@ -44,6 +44,15 @@ on PyPI was [0.168.4](https://github.com/fastapi/fastapi/releases/tag/0.168.4).
 Use separate environments for the compatibility checks. Keep the public
 query, executor, router and Resolve abstractions. Preserve FastAPI ownership
 of request injection, dependency caching and teardown.
+
+### A0 · Restore the review baseline
+
+Ported the implementation and regression tests from `1416a43` and `bfc437a`.
+Every dependency occurrence retains its FastAPI metadata. Explicit overrides
+survive provider rebuilds, binds reach mounted hosts, and old providers keep
+their registry snapshot. A handler with no query declaration fails at
+registration. FastAPI 0.139.0 and 0.168.4 each passed all 93 tests on Python
+3.12. Both warned about Starlette's transition from httpx to httpx2.
 
 ## Other backlog
 
