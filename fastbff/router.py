@@ -80,11 +80,11 @@ class QueryRouter:
         if _is_query_subclass(func_or_query_type):
 
             def decorator[F: Callable](func: F) -> F:
-                self._add(QueryAnnotation(func, explicit_query_type=func_or_query_type))
+                self._add(QueryAnnotation.from_handler(func, explicit_query_type=func_or_query_type))
                 return func
 
             return decorator
-        self._add(QueryAnnotation(func_or_query_type))
+        self._add(QueryAnnotation.from_handler(func_or_query_type))
         return func_or_query_type
 
     def _add(self, annotation: QueryAnnotation) -> None:

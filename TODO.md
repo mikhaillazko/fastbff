@@ -20,7 +20,7 @@ records the reason, the behavior to expect and how it was checked. Follow
 - [x] A10 Make handler and router registration atomic
 - [x] A11 Compile recursive response models without mutating DTO classes
 - [x] A12a Capture concrete output types at generic specialization
-- [ ] A12 Freeze the execution plan and isolate the FastAPI adapter
+- [x] A12 Freeze the execution plan and isolate the FastAPI adapter
 - [ ] A13 Scope dependency providers to endpoint queries
 - [ ] A14 Add strict mocks and reset semantics
 - [ ] A15 Add execution diagnostics and tracing hooks
@@ -175,6 +175,17 @@ private generic metadata. Reject unbound output types and handle Query[None],
 ordinary inherited collections and reordered type parameters. Both test
 environments passed 145 tests. Static checks also confirmed that decorators
 preserve handler types and fetch infers model and entity mapping results.
+
+### A12 · Compile a request-independent plan
+
+The core compiler snapshots query declarations, validates invocations and
+prepares adapters and relation plans. Both the registry and each handler's
+argument slots are read-only. The FastAPI adapter alone translates dependency
+markers to signature parameters. Each request gets fresh dependency values
+and caches. Standalone create() still accepts the live registry for tests.
+Missing inputs, generator handlers and invalid resolver signatures fail at
+startup. Callable instances work with bound hints. Both environments passed
+153 tests and both local type checkers passed.
 
 ## Other backlog
 

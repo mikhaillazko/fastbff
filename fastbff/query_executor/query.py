@@ -30,7 +30,7 @@ class Query[T](BaseModel):
     def __class_getitem__(cls, typevar_values: Any) -> Any:
         """Delegate class creation to Pydantic and retain the Python type argument."""
         specialized = super().__class_getitem__(typevar_values)
-        if not isinstance(specialized, type) or specialized is cls:
+        if not isinstance(specialized, type) or not issubclass(specialized, Query) or specialized is cls:
             return specialized
         args = typevar_values if isinstance(typevar_values, tuple) else (typevar_values,)
         if cls is Query:

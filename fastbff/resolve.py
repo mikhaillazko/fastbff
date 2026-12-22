@@ -89,7 +89,7 @@ def _is_key_iterable(value: Any) -> bool:
 async def _render_resolve(field: ResolveField, rows: list[dict[str, Any]], executor: Any) -> list[Any]:
     """Phase 1+2 for one resolve field → a per-row list of substituted values."""
     normalize = executor.key_normalizer(field.resolve)
-    keys = []
+    keys: list[Any] = []
     ids: set[Any] = set()
     for row in rows:
         raw = row.get(field.key(row))

@@ -6,12 +6,14 @@ from functools import partial
 from inspect import iscoroutinefunction
 from typing import Any
 from typing import Self
+from typing import cast
 
 import anyio.from_thread
 import anyio.to_thread
 from anyio import CapacityLimiter
 from anyio.lowlevel import RunVar
 
+from fastbff.core.bindings import HandlerBindings
 from fastbff.exceptions import QueryNotRegisteredError
 from fastbff.exceptions import ResolveError
 from fastbff.exceptions import ResolveRegistrationError
@@ -66,7 +68,7 @@ class QueryExecutor:
         self._query_annotations: Mapping[type, QueryAnnotation] = {}
         self._cache = QueryCache()
         self._resolved_deps: dict[str, Any] = {}
-        self._handler_index: dict[Callable, dict[str, Any]] = {}
+        self._handler_index: HandlerBindings = {}
 
     @classmethod
     def create(
@@ -74,7 +76,7 @@ class QueryExecutor:
         query_annotations: Mapping[type, QueryAnnotation],
         *,
         resolved_deps: dict[str, Any] | None = None,
-        handler_index: dict[Callable, dict[str, Any]] | None = None,
+        handler_index: HandlerBindings | None = None,
         parallel: bool = False,
     ) -> Self:
         """Build a populated executor.
@@ -96,14 +98,12 @@ class QueryExecutor:
         Any ``QueryExecutor``-typed parameter receives ``self``; other entries
         are looked up in the shared resolved-deps map produced by FastAPI.
         """
-        from fastbff.di import QUERY_EXECUTOR_SENTINEL
-
         per_func = self._handler_index.get(func)
         if not per_func:
             return {}
         out: dict[str, Any] = {}
         for arg_name, slot in per_func.items():
-            if slot is QUERY_EXECUTOR_SENTINEL:
+            if slot is None:
                 out[arg_name] = self
             else:
                 out[arg_name] = self._resolved_deps[slot]
@@ -111,7 +111,7 @@ class QueryExecutor:
 
     async def _call(self, func: Callable, /, *args: Any, **kwargs: Any) -> Any:
         """Offload sync calls independently of endpoint capacity, without thread affinity."""
-        if iscoroutinefunction(func):
+        if iscoroutinefunction(func) or iscoroutinefunction(func.__call__):
             return await func(*args, **kwargs)
         # TaskGroup uses native Task.cancel(), which can abandon an AnyIO
         # worker even with abandon_on_cancel=False. Join it before FastAPI
@@ -146,10 +146,9 @@ class QueryExecutor:
                 result = await apply_render(result, annotation.render_target, self)
             return annotation.output_adapter.validate_python(result)
 
-        if annotation.is_entity:
-            ids_field = annotation.ids_field
-            # Both guaranteed non-None by QueryAnnotation for entity queries.
-            assert ids_field is not None
+        entity = annotation.entity
+        if entity is not None:
+            ids_field = entity.ids_field
             assert query_param_name is not None
             param_name = query_param_name
             ids = frozenset(getattr(query_obj, ids_field))
@@ -157,11 +156,11 @@ class QueryExecutor:
 
             async def entity_fetcher(missing: frozenset[Any]) -> dict[Any, Any]:
                 return await validated_call(
-                    {param_name: query_obj.model_copy(update={ids_field: annotation.ids_container(missing)})}
+                    {param_name: query_obj.model_copy(update={ids_field: entity.container(missing)})}
                 )
 
             result = await self._cache.get_or_fetch_entities(bucket_key, ids, entity_fetcher)
-            return result  # type: ignore[return-value]
+            return cast(T, result)
 
         cache_key = self._cache.query_key(query_obj)
         return await self._cache.get_or_call(cache_key, lambda: validated_call(query_kwargs))
@@ -169,8 +168,8 @@ class QueryExecutor:
     def key_normalizer(self, resolve: Any) -> Callable[[Any], Any]:
         """Resolve keys must have the same type at collection and substitution."""
         annotation = self._query_annotations.get(resolve.query_type)
-        if annotation is not None and annotation.key_adapter is not None:
-            return annotation.key_adapter.validate_python
+        if annotation is not None and annotation.entity is not None:
+            return annotation.entity.key_adapter.validate_python
         return lambda key: key
 
     async def resolve_ids(self, resolve: Any, ids: frozenset[Any]) -> dict[Any, Any]:
@@ -186,21 +185,21 @@ class QueryExecutor:
 
         query_type = resolve.query_type
         annotation = self._query_annotations.get(query_type)
-        if annotation is None or not annotation.is_entity or annotation.ids_field is None:
+        if annotation is None or annotation.entity is None:
             name = getattr(query_type, '__name__', query_type)
             raise ResolveRegistrationError(
                 f'Resolve({name}) targets a query that is not a registered EntityQuery. '
                 'A Resolve(QueryType) field must point at an EntityQuery so its ids field '
                 'can be populated with the collected keys.',
             )
-        name = annotation.ids_field
-        alias = query_type.model_fields[name].validation_alias
-        query = query_type(**{alias if isinstance(alias, str) else name: annotation.ids_container(ids)})
+        entity = annotation.entity
+        name = entity.ids_field
+        query = annotation.query_type(**{entity.input_name: entity.container(ids)})
         if frozenset(getattr(query, name)) != ids:
             raise ResolveError(
                 f'{query_type.__name__} changed the collected ids. Use a custom resolver for key transformations.',
             )
-        return await self.fetch(query.model_copy(update={name: annotation.ids_container(ids)}))
+        return await self.fetch(query.model_copy(update={name: entity.container(ids)}))
 
 
 class SyncQueryExecutor:

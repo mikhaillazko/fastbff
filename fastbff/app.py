@@ -11,7 +11,6 @@ provides the :class:`SyncQueryExecutor` facade for sync endpoints.
 
 from collections.abc import Callable
 from collections.abc import Mapping
-from functools import partial
 from typing import Annotated
 from typing import Any
 from typing import get_origin
@@ -19,10 +18,8 @@ from typing import overload
 from weakref import WeakSet
 
 from .di import build_provide_query_executor
-from .di import build_provide_sync_query_executor
-from .di import collect_dep_specs
+from .di import provide_sync_query_executor
 from .exceptions import QueryNotRegisteredError
-from .exceptions import ResolveRegistrationError
 from .query_executor.query import Query
 from .query_executor.query_annotation import QueryAnnotation
 from .query_executor.query_executor import QueryExecutor
@@ -128,60 +125,6 @@ class FastBFF:
         """
         self._router.include_router(router)
 
-    def _discover_resolvers(self) -> list[Callable]:
-        """Collect resolver functions referenced by ``Resolve(resolver=...)`` fields.
-
-        Walks the response model of every query that needs rendering (recursing
-        into nested models) so a resolver's ``Depends(...)`` params join the DI
-        union without a second decorator.
-        """
-        resolvers: list[Callable] = []
-        seen: set[Callable] = set()
-        for annotation in self.query_annotations.values():
-            target = annotation.render_target
-            if target is None:
-                continue
-            for resolve in target.resolves():
-                if resolve.resolver is not None and resolve.resolver not in seen:
-                    seen.add(resolve.resolver)
-                    resolvers.append(resolve.resolver)
-        return resolvers
-
-    def _validate_resolve_targets(self) -> None:
-        """Each ``Resolve(QueryType)`` must point at a registered :class:`EntityQuery`.
-
-        Surfaces at composition time what would otherwise be a request-time
-        error, matching the project rule that declaration mistakes blow up at
-        registration.
-        """
-        for annotation in self.query_annotations.values():
-            target = annotation.render_target
-            if target is None:
-                continue
-            for resolve in target.resolves():
-                query_type = resolve.query_type
-                if query_type is None:
-                    continue
-                registered = self.query_annotations.get(query_type)
-                if registered is None or not registered.is_entity:
-                    name = getattr(query_type, '__name__', query_type)
-                    raise ResolveRegistrationError(
-                        f'Resolve({name}) targets a query that is not a registered EntityQuery. '
-                        'Register it with @app.queries (or @router.queries) as an EntityQuery '
-                        'before mounting.',
-                    )
-
-                required = [
-                    name
-                    for name, info in query_type.model_fields.items()
-                    if name != registered.ids_field and info.is_required()
-                ]
-                if required:
-                    raise ResolveRegistrationError(
-                        f'Resolve({query_type.__name__}) cannot supply required fields {required}. '
-                        'Use Resolve(resolver=...) to provide them.',
-                    )
-
     def finalize(self) -> Callable:
         """Synthesize ``provide_query_executor`` from the current registrations.
 
@@ -193,31 +136,12 @@ class FastBFF:
         if self._provide_query_executor is not None and self._finalized_for == self._router.revision:
             return self._provide_query_executor
 
-        handlers = [entry.original_func for entry in self.query_annotations.values()]
-        handlers.extend(self._discover_resolvers())
-        self._validate_resolve_targets()
-        for annotation in self.query_annotations.values():
-            _ = annotation.output_adapter
-
-        specs, handler_index = collect_dep_specs(
-            handlers,
-            query_executor_type=QueryExecutor,
-        )
-        query_annotations = dict(self.query_annotations)
-        provide = build_provide_query_executor(
-            specs=specs,
-            handler_index=handler_index,
-            query_annotations_factory=lambda: query_annotations,
-            query_executor_factory=partial(QueryExecutor.create, parallel=self._parallel),
-        )
+        provide = build_provide_query_executor(self.query_annotations, parallel=self._parallel)
         self._provide_query_executor = provide
         self._finalized_for = self._router.revision
         generated: dict[Callable, Callable] = {
             QueryExecutor: provide,
-            SyncQueryExecutor: build_provide_sync_query_executor(
-                query_executor_type=QueryExecutor,
-                sync_factory=SyncQueryExecutor.create,
-            ),
+            SyncQueryExecutor: provide_sync_query_executor,
         }
         for target, factory in generated.items():
             # Replace our previous defaults, never a user-supplied override

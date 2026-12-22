@@ -1,0 +1,85 @@
+"""Prepare and validate all declarations before publishing a provider."""
+
+from collections.abc import Callable
+from collections.abc import Mapping
+from dataclasses import dataclass
+from inspect import isasyncgenfunction
+from inspect import isgeneratorfunction
+from inspect import signature
+from types import MappingProxyType
+
+from fastbff.exceptions import QueryRegistrationError
+from fastbff.exceptions import ResolveRegistrationError
+from fastbff.query_executor.query_annotation import QueryAnnotation
+
+from .bindings import HandlerBindings
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionPlan:
+    queries: Mapping[type, QueryAnnotation]
+    bindings: HandlerBindings
+    parallel: bool
+
+
+def _check_entity(target: type, queries: Mapping[type, QueryAnnotation]) -> None:
+    registered = queries.get(target)
+    if registered is None or registered.entity is None:
+        raise ResolveRegistrationError(
+            f'Resolve({target.__name__}) targets a query that is not a registered EntityQuery. '
+            'Register it before mounting.',
+        )
+    required = [
+        name
+        for name, info in registered.query_type.model_fields.items()
+        if name != registered.entity.ids_field and info.is_required()
+    ]
+    if required:
+        raise ResolveRegistrationError(
+            f'Resolve({target.__name__}) cannot supply required fields {required}. '
+            'Use Resolve(resolver=...) to provide them.',
+        )
+
+
+def compile_plan(
+    annotations: Mapping[type, QueryAnnotation],
+    *,
+    bindings_for: Callable[[Callable], dict[str, str | None]],
+    parallel: bool,
+) -> ExecutionPlan:
+    """Freeze handler slots and verify that the runtime calling convention binds."""
+    queries = MappingProxyType(dict(annotations))
+    bindings: dict[Callable, Mapping[str, str | None]] = {}
+    resolvers: dict[Callable, None] = {}
+
+    def prepare(func: Callable, *, resolver: bool = False, query_param: str | None = None) -> None:
+        name = getattr(func, '__name__', type(func).__name__)
+        try:
+            if any(isgeneratorfunction(f) or isasyncgenfunction(f) for f in (func, func.__call__)):
+                raise TypeError('Expected a function returning a value, received a generator function.')
+            if func not in bindings:
+                bindings[func] = MappingProxyType(dict(bindings_for(func)))
+            kwargs = dict.fromkeys(bindings[func])
+            if query_param is not None:
+                if query_param in kwargs:
+                    raise TypeError(f'{query_param} cannot be both a query and a dependency.')
+                kwargs[query_param] = None
+            args = (frozenset(),) if resolver else ()
+            signature(func).bind(*args, **kwargs)
+        except (NameError, TypeError, ValueError) as exc:
+            error = ResolveRegistrationError if resolver else QueryRegistrationError
+            raise error(f'Cannot invoke {name}. {exc}') from exc
+
+    for entry in queries.values():
+        render = entry.render_target
+        _ = entry.output_adapter
+        prepare(entry.original_func, query_param=entry.query_param_name)
+        if render is not None:
+            for marker in render.resolves():
+                if marker.resolver is not None:
+                    resolvers[marker.resolver] = None
+                elif marker.query_type is not None:
+                    _check_entity(marker.query_type, queries)
+    for resolver in resolvers:
+        prepare(resolver, resolver=True)
+    return ExecutionPlan(queries, MappingProxyType(bindings), parallel)

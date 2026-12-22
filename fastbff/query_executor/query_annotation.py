@@ -4,6 +4,7 @@ from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
 from collections.abc import Set
+from dataclasses import dataclass
 from functools import cached_property
 from typing import Annotated
 from typing import Any
@@ -11,7 +12,6 @@ from typing import TypeGuard
 from typing import Union
 from typing import get_args
 from typing import get_origin
-from typing import get_type_hints
 from typing import is_typeddict
 
 from pydantic import BaseModel
@@ -21,6 +21,7 @@ from pydantic import TypeAdapter
 from fastbff.composition.plan import RenderPlan
 from fastbff.composition.plan import classify_render
 from fastbff.exceptions import QueryRegistrationError
+from fastbff.reflection import callable_hints
 
 from .query import EntityQuery
 from .query import Query
@@ -98,38 +99,66 @@ def _find_ids_field(query_cls: type[Query], key_type: Any) -> str:
     return candidates[0]
 
 
+@dataclass(frozen=True, slots=True)
+class EntityDefinition:
+    ids_field: str
+    input_name: str
+    container: Callable
+    key_adapter: TypeAdapter[Any]
+    key_type: Any
+    value_type: Any
+
+    @classmethod
+    def from_query(cls, query_type: type[Query], output: Any) -> 'EntityDefinition':
+        if get_origin(output) is not dict:
+            raise QueryRegistrationError(f'{query_type.__name__} must declare EntityQuery[K, V].')
+        key, value = get_args(output)
+        name = _find_ids_field(query_type, key)
+        field = query_type.model_fields[name]
+        origin = get_origin(field.annotation)
+        container = origin if origin in (list, tuple, set) else tuple if origin is Sequence else frozenset
+        alias = field.validation_alias
+        return cls(
+            name, alias if isinstance(alias, str) else name, container, TypeAdapter(key), key, _strip_none(value)
+        )
+
+
+@dataclass(frozen=True, eq=False)
 class QueryAnnotation:
-    """Metadata gathered once when a ``@queries`` function is registered.
+    """Immutable query declaration. Finalization prepares the two cached properties."""
 
-    Stores the handler and all derived type metadata so that lookups in
-    :class:`QueryExecutor` need no further reflection: whether the query opts
-    into entity-level caching (an :class:`EntityQuery` subclass) and, lazily,
-    whether its result model needs the render pipeline.
-    """
+    original_func: Callable
+    query_type: type[Query]
+    query_param_name: str | None
+    return_type: Any
+    output_type: Any
+    entity: EntityDefinition | None
 
-    def __init__(self, original_func: Callable, explicit_query_type: type[Query] | None = None) -> None:
-        self.original_func = original_func
+    @classmethod
+    def from_handler(cls, original_func: Callable, explicit_query_type: type[Query] | None = None) -> 'QueryAnnotation':
         handler_name = getattr(original_func, '__name__', type(original_func).__name__)
-        hints = get_type_hints(original_func)
+        try:
+            hints = callable_hints(original_func, include_extras=False)
+        except (NameError, TypeError) as exc:
+            raise QueryRegistrationError(f'Cannot resolve annotations of {handler_name}. {exc}') from exc
         return_type = hints.get('return')
         if return_type is None:
             raise QueryRegistrationError(
                 f'@queries {handler_name!r}: handler must declare a return type annotation.',
             )
-        self.return_type: type = return_type
 
         # Detect a Query[T] parameter; an explicit_query_type from the decorator
         # (``@queries(SomeQueryType)``) covers parameterless handlers.
         query_type = explicit_query_type
-        self.query_param_name: str | None = None
+        query_param_name: str | None = None
         for param_name, param_type in hints.items():
             if param_name == 'return':
                 continue
             if _is_query_subclass(param_type):
-                if self.query_param_name is not None:
+                if query_param_name is not None:
                     raise QueryRegistrationError(
                         f'@queries {handler_name}: multiple Query parameters '
-                        f'({self.query_param_name}: {query_type.__name__ if query_type else "?"}, '
+                        f'({query_param_name}: {query_type.__name__ if query_type else "?"}, '
                         f'{param_name}: {param_type.__name__})',
                     )
                 if explicit_query_type is not None and explicit_query_type is not param_type:
@@ -139,7 +168,7 @@ class QueryAnnotation:
                         f'{param_name}: {param_type.__name__}',
                     )
                 query_type = param_type
-                self.query_param_name = param_name
+                query_param_name = param_name
 
         if query_type is None:
             raise QueryRegistrationError(
@@ -148,45 +177,42 @@ class QueryAnnotation:
                 '(or @router.queries(QueryType)) for handlers without a query parameter.',
             )
 
-        self.query_type: type[Query] = query_type
-        expected_return = extract_query_return_type(self.query_type)
-        if expected_return is None or getattr(self.query_type, '__parameters__', ()):
+        expected_return = extract_query_return_type(query_type)
+        if expected_return is None or getattr(query_type, '__parameters__', ()):
             raise QueryRegistrationError(
-                f'{self.query_type.__name__} must declare a concrete Query[T] or EntityQuery[K, V] output.',
+                f'{query_type.__name__} must declare a concrete Query[T] or EntityQuery[K, V] output.',
             )
-        self.output_type = expected_return
-        target = _without_metadata(self.output_type)
-        if self.return_type != target and not _can_supply_rows(self.return_type, target):
+        target = _without_metadata(expected_return)
+        if return_type != target and not _can_supply_rows(return_type, target):
             raise QueryRegistrationError(
-                f'@queries {handler_name}: return type {self.return_type} '
-                f'does not match {self.query_type.__name__}[{expected_return}]',
+                f'@queries {handler_name}: return type {return_type} '
+                f'does not match {query_type.__name__}[{expected_return}]',
             )
 
-        # Entity-level caching is explicit opt-in: only EntityQuery subclasses.
-        self.is_entity: bool = False
-        self.entity_key_type: Any = None
-        self.entity_value_type: Any = None
-        self.ids_field: str | None = None
-        self.key_adapter: TypeAdapter[Any] | None = None
-        self.ids_container: Callable = frozenset
-        if issubclass(self.query_type, EntityQuery):
-            if self.query_param_name is None:
+        entity = None
+        if issubclass(query_type, EntityQuery):
+            if query_param_name is None:
                 raise QueryRegistrationError(
-                    f'EntityQuery {self.query_type.__name__} requires a query parameter to receive the missing ids.',
+                    f'EntityQuery {query_type.__name__} requires a query parameter to receive the missing ids.',
                 )
-            if get_origin(expected_return) is not dict:
-                raise QueryRegistrationError(f'{self.query_type.__name__} must declare EntityQuery[K, V].')
-            key_type, value_type = get_args(expected_return)
-            self.entity_key_type = key_type
-            self.entity_value_type = _strip_none(value_type)
-            self.key_adapter = TypeAdapter(key_type)
-            self.ids_field = _find_ids_field(self.query_type, key_type)
-            origin = get_origin(self.query_type.model_fields[self.ids_field].annotation)
-            if origin in (list, tuple, set):
-                self.ids_container = origin
-            elif origin is Sequence:
-                self.ids_container = tuple
-            self.is_entity = True
+            entity = EntityDefinition.from_query(query_type, expected_return)
+        return cls(original_func, query_type, query_param_name, return_type, expected_return, entity)
+
+    @property
+    def is_entity(self) -> bool:
+        return self.entity is not None
+
+    @property
+    def ids_field(self) -> str | None:
+        return self.entity.ids_field if self.entity else None
+
+    @property
+    def entity_key_type(self) -> Any:
+        return self.entity.key_type if self.entity else None
+
+    @property
+    def entity_value_type(self) -> Any:
+        return self.entity.value_type if self.entity else None
 
     @cached_property
     def output_adapter(self) -> TypeAdapter[Any]:
