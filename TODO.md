@@ -21,7 +21,7 @@ records the reason, the behavior to expect and how it was checked. Follow
 - [x] A11 Compile recursive response models without mutating DTO classes
 - [x] A12a Capture concrete output types at generic specialization
 - [x] A12 Freeze the execution plan and isolate the FastAPI adapter
-- [ ] A13 Scope dependency providers to endpoint queries
+- [x] A13 Scope dependency providers to endpoint queries
 - [ ] A14 Add strict mocks and reset semantics
 - [ ] A15 Add execution diagnostics and tracing hooks
 - [ ] A16 Organize internal modules and preserve public imports
@@ -186,6 +186,20 @@ and caches. Standalone create() still accepts the live registry for tests.
 Missing inputs, generator handlers and invalid resolver signatures fail at
 startup. Callable instances work with bound hints. Both environments passed
 153 tests and both local type checkers passed.
+
+### A13 · Route-specific providers
+
+Pass executor_for(*queries) or sync_executor_for(*queries) directly to
+Depends. Follow Resolve targets transitively, keep registration order, and
+list dynamic fetches as additional roots. Append-only registration lets a
+successfully selected root set keep one callable identity for FastAPI's
+request cache. Different scopes have distinct executor caches. The original
+mount and class-based injections still use the full registry. Direct
+providers expose body, header and security requirements in OpenAPI. Use
+FastAPI's overrides for the provider itself. Both environments passed 159
+project tests plus the 13 review probes. Eleven probes run unchanged. The
+two using the new controls request parallel=True for sibling cancellation
+and executor_for(Number) for dependency isolation.
 
 ## Other backlog
 

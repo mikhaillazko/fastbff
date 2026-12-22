@@ -17,7 +17,9 @@ from typing import get_origin
 from typing import overload
 from weakref import WeakSet
 
+from .core.compiler import select_queries
 from .di import build_provide_query_executor
+from .di import build_sync_provider
 from .di import provide_sync_query_executor
 from .exceptions import QueryNotRegisteredError
 from .query_executor.query import Query
@@ -60,6 +62,9 @@ class FastBFF:
         self._mounted_apps: WeakSet[Any] = WeakSet()
         self._provide_query_executor: Callable | None = None
         self._finalized_for: int | None = None
+        self._scoped: dict[
+            frozenset[type[Query]], tuple[Callable[..., QueryExecutor], Callable[..., SyncQueryExecutor]]
+        ] = {}
 
     @property
     def dependency_overrides(self) -> dict[Callable, Callable]:
@@ -124,6 +129,31 @@ class FastBFF:
         cannot silently replace a previously registered handler.
         """
         self._router.include_router(router)
+
+    def _providers_for(
+        self,
+        roots: frozenset[type[Query]],
+    ) -> tuple[Callable[..., QueryExecutor], Callable[..., SyncQueryExecutor]]:
+        # Registrations are append-only. A successfully compiled closure
+        # cannot change when unrelated handlers are added later.
+        if roots not in self._scoped:
+            selected = select_queries(self.query_annotations, roots)
+            provider = build_provide_query_executor(selected, parallel=self._parallel)
+            self._scoped[roots] = provider, build_sync_provider(provider)
+        return self._scoped[roots]
+
+    def executor_for(self, *queries: type[Query]) -> Callable[..., QueryExecutor]:
+        """Return a stable dependency for these queries and their Resolve targets.
+
+        Use Depends(app.executor_for(FetchTeams)) directly on a FastAPI route.
+        Include any query fetched dynamically by a handler or resolver as
+        another argument. Declare all handlers in the graph before calling.
+        """
+        return self._providers_for(frozenset(queries))[0]
+
+    def sync_executor_for(self, *queries: type[Query]) -> Callable[..., SyncQueryExecutor]:
+        """Return the sync facade over the same scoped request executor."""
+        return self._providers_for(frozenset(queries))[1]
 
     def finalize(self) -> Callable:
         """Synthesize ``provide_query_executor`` from the current registrations.

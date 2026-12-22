@@ -80,3 +80,12 @@ def build_provide_query_executor(
 def provide_sync_query_executor(inner: Annotated[QueryExecutor, Depends(QueryExecutor)]) -> SyncQueryExecutor:
     """Wrap the same request executor, including explicit host overrides."""
     return SyncQueryExecutor.create(inner)
+
+
+def build_sync_provider(provider: Callable[..., QueryExecutor]) -> Callable[..., SyncQueryExecutor]:
+    """Declare the selected provider directly so FastAPI can see its entire graph."""
+
+    def provide(inner: Annotated[QueryExecutor, Depends(provider)]) -> SyncQueryExecutor:
+        return SyncQueryExecutor.create(inner)
+
+    return provide

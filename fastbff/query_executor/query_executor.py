@@ -133,7 +133,10 @@ class QueryExecutor:
         query_type = type(query_obj)
         annotation = self._query_annotations.get(query_type)
         if annotation is None:
-            raise QueryNotRegisteredError(f'No @queries registered for query object {query_type}')
+            raise QueryNotRegisteredError(
+                f'No @queries registered for query object {query_type} in this executor. '
+                'For a scoped provider, include dynamically fetched queries in executor_for().',
+            )
 
         handler = annotation.original_func
         extra_kwargs = self.deps_for(handler)

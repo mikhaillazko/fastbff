@@ -8,6 +8,7 @@ from inspect import isgeneratorfunction
 from inspect import signature
 from types import MappingProxyType
 
+from fastbff.exceptions import QueryNotRegisteredError
 from fastbff.exceptions import QueryRegistrationError
 from fastbff.exceptions import ResolveRegistrationError
 from fastbff.query_executor.query_annotation import QueryAnnotation
@@ -20,6 +21,30 @@ class ExecutionPlan:
     queries: Mapping[type, QueryAnnotation]
     bindings: HandlerBindings
     parallel: bool
+
+
+def select_queries(annotations: Mapping[type, QueryAnnotation], roots: frozenset[type]) -> dict[type, QueryAnnotation]:
+    """Follow declared relation edges. Dynamic fetches must be explicit roots."""
+    if not roots:
+        raise QueryRegistrationError('executor_for requires at least one query class.')
+    selected: set[type] = set()
+    todo = list(roots)
+    while todo:
+        query = todo.pop()
+        if query in selected:
+            continue
+        entry = annotations.get(query)
+        if entry is None:
+            raise QueryNotRegisteredError(f'No @queries registered for {query}. Register it before executor_for().')
+        selected.add(query)
+        render = entry.render_target
+        if render is not None:
+            for marker in render.resolves():
+                if marker.query_type is not None:
+                    _check_entity(marker.query_type, annotations)
+                    todo.append(marker.query_type)
+    # Keep FastAPI dependency ordering deterministic, regardless of root order.
+    return {key: entry for key, entry in annotations.items() if key in selected}
 
 
 def _check_entity(target: type, queries: Mapping[type, QueryAnnotation]) -> None:
