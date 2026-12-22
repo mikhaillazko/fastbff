@@ -49,3 +49,7 @@ class CacheKeyError(FastBFFError, TypeError):
     pydantic models, dataclasses). Subclasses :class:`TypeError` because the
     underlying failure is an unhashable value.
     """
+
+
+class ResolveError(FastBFFError, ValueError):
+    """Raised when a relation cannot be matched to the keys of a raw row."""

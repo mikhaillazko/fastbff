@@ -13,7 +13,7 @@ records the reason, the behavior to expect and how it was checked. Follow
 - [x] A3 Preserve cache identity and add custom keys
 - [x] A4 Validate every query output separately from relation resolution
 - [x] A5 Give SQLAlchemy callers truthful raw row types
-- [ ] A6 Keep entity keys consistent from planning through merge
+- [x] A6 Keep entity keys consistent from planning through merge
 - [ ] A7 Isolate cancellations and detect recursive cache waits
 - [ ] A8 Reserve in-flight entities without holding locks across handlers
 - [ ] A9 Join sibling resolvers on errors and cancellation
@@ -104,6 +104,17 @@ working with a deprecation warning, without pretending a raw dict is a DTO.
 The sample uses a TypedDict with an integer owner column. All 111 locked
 tests passed, including SQLite projections, malformed columns, empty
 results, legacy calls, and one owner SELECT per page on both routes.
+
+### A6 · Entity declarations and key normalization
+
+Entity handlers must accept their query. Validate the named ids field or
+require one unambiguous collection of K. Preserve the declared container
+for partial batches. Query-form Resolve rejects unsatisfied required
+parameters at finalization and normalizes raw keys before both collection
+and merge. A field validator that changes the set must use a custom
+resolver. Collection inputs are materialized once, retaining order and
+duplicates. All 121 locked tests and the five relevant external probes
+passed, including a string id resolved against an integer key.
 
 ## Other backlog
 

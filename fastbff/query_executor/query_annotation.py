@@ -2,6 +2,8 @@ import types as builtin_types
 from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Mapping
+from collections.abc import Sequence
+from collections.abc import Set
 from functools import cached_property
 from typing import Annotated
 from typing import Any
@@ -71,29 +73,27 @@ def _can_supply_rows(actual: Any, expected: Any) -> bool:
     )
 
 
-def _find_ids_field(query_cls: type, key_type: Any) -> str | None:
-    """Find the field holding the requested ids on an :class:`EntityQuery` subclass.
-
-    Prefers a field literally named ``ids`` (the documented convention); falls
-    back to the unique field typed as an iterable of the dict's key type.
-    """
-    fields = query_cls.model_fields  # type: ignore[attr-defined]
-    if 'ids' in fields:
-        return 'ids'
-    for field_name, field_info in fields.items():
-        field_type = field_info.annotation
-        if field_type is None:
-            continue
-        origin = get_origin(field_type)
-        if origin is not None:
-            try:
-                if issubclass(origin, Iterable):
-                    args = get_args(field_type)
-                    if args and args[0] == key_type:
-                        return field_name
-            except TypeError:
-                continue
-    return None
+def _find_ids_field(query_cls: type[Query], key_type: Any) -> str:
+    """Prefer a declared ids field and reject ambiguous or incompatible collections."""
+    fields = query_cls.model_fields
+    candidates = []
+    for name in ['ids'] if 'ids' in fields else fields:
+        annotation = fields[name].annotation
+        args = get_args(annotation)
+        origin = get_origin(annotation)
+        if (
+            origin is tuple
+            and args == (key_type, ...)
+            or origin in (list, set, frozenset, Set, Sequence, Iterable)
+            and args == (key_type,)
+        ):
+            candidates.append(name)
+    if len(candidates) != 1:
+        raise QueryRegistrationError(
+            f'EntityQuery {query_cls.__name__!r} must declare an ids field with elements of type {key_type}. '
+            'Use ids: frozenset[K] or a single unambiguous collection of K.',
+        )
+    return candidates[0]
 
 
 class QueryAnnotation:
@@ -160,23 +160,26 @@ class QueryAnnotation:
         self.entity_key_type: Any = None
         self.entity_value_type: Any = None
         self.ids_field: str | None = None
-        if (
-            self.query_type is not None
-            and isinstance(self.query_type, type)
-            and issubclass(self.query_type, EntityQuery)
-        ):
-            dict_return = extract_query_return_type(self.query_type)
-            if get_origin(dict_return) is dict:
-                key_type, value_type = get_args(dict_return)
-                self.entity_key_type = key_type
-                self.entity_value_type = _strip_none(value_type)
-                self.ids_field = _find_ids_field(self.query_type, key_type)
-                if self.ids_field is None:
-                    raise QueryRegistrationError(
-                        f'EntityQuery {self.query_type.__name__!r} must declare an ids field — a '
-                        f'field (conventionally named `ids`) typed as an iterable of {key_type}.',
-                    )
-                self.is_entity = True
+        self.key_adapter: TypeAdapter[Any] | None = None
+        self.ids_container: Callable = frozenset
+        if issubclass(self.query_type, EntityQuery):
+            if self.query_param_name is None:
+                raise QueryRegistrationError(
+                    f'EntityQuery {self.query_type.__name__} requires a query parameter to receive the missing ids.',
+                )
+            if get_origin(expected_return) is not dict:
+                raise QueryRegistrationError(f'{self.query_type.__name__} must declare EntityQuery[K, V].')
+            key_type, value_type = get_args(expected_return)
+            self.entity_key_type = key_type
+            self.entity_value_type = _strip_none(value_type)
+            self.key_adapter = TypeAdapter(key_type)
+            self.ids_field = _find_ids_field(self.query_type, key_type)
+            origin = get_origin(self.query_type.model_fields[self.ids_field].annotation)
+            if origin in (list, tuple, set):
+                self.ids_container = origin
+            elif origin is Sequence:
+                self.ids_container = tuple
+            self.is_entity = True
 
         # Lazy render classification — a model referenced as a return type may
         # not be fully constructed when the decorator fires (forward refs).

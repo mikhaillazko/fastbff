@@ -42,6 +42,7 @@ from .exceptions import FastBFFError
 from .exceptions import QueryNotRegisteredError
 from .exceptions import QueryRegistrationError
 from .exceptions import RegistrationError
+from .exceptions import ResolveError
 from .exceptions import ResolveRegistrationError
 from .query_executor.query import EntityQuery
 from .query_executor.query import Query
@@ -75,5 +76,6 @@ __all__ = [
     'QueryNotRegisteredError',
     'QueryRegistrationError',
     'RegistrationError',
+    'ResolveError',
     'ResolveRegistrationError',
 ]

@@ -36,6 +36,7 @@ from typing import get_type_hints
 
 from pydantic import BaseModel
 
+from fastbff.exceptions import ResolveError
 from fastbff.exceptions import ResolveRegistrationError
 
 _RESOLVE_FIELDS_ATTR = '__fastbff_resolve_fields__'
@@ -249,29 +250,29 @@ def _is_key_iterable(value: Any) -> bool:
 
 async def _render_resolve(field: ResolveField, rows: list[dict[str, Any]], executor: Any) -> list[Any]:
     """Phase 1+2 for one resolve field → a per-row list of substituted values."""
+    normalize = executor.key_normalizer(field.resolve)
+    keys = []
     ids: set[Any] = set()
     for row in rows:
         raw = row.get(field.name)
-        if raw is None:
-            continue
-        if field.is_collection and _is_key_iterable(raw):
-            ids.update(key for key in raw if key is not None)
+        if field.is_collection:
+            if raw is not None and not _is_key_iterable(raw):
+                raise ResolveError(f'{field.name} requires a collection of relation keys.')
+            # Materialize once so a generator survives both collection and merge.
+            items = [normalize(key) for key in raw if key is not None] if raw is not None else []
+            ids.update(items)
+            keys.append(items)
+        elif raw is None:
+            keys.append(None)
         else:
-            ids.add(raw)
+            key = normalize(raw)
+            ids.add(key)
+            keys.append(key)
 
     result_map = await executor.resolve_ids(field.resolve, frozenset(ids)) if ids else {}
-
-    column: list[Any] = []
-    for row in rows:
-        raw = row.get(field.name)
-        if field.is_collection:
-            if raw is None or not _is_key_iterable(raw):
-                column.append([])
-            else:
-                column.append([result_map[key] for key in raw if key in result_map])
-        else:
-            column.append(result_map.get(raw) if raw is not None else None)
-    return column
+    if field.is_collection:
+        return [[result_map[k] for k in items if k in result_map] for items in keys]
+    return [result_map.get(key) if key is not None else None for key in keys]
 
 
 async def _render_nested(field: NestedField, rows: list[dict[str, Any]], executor: Any) -> list[Any]:

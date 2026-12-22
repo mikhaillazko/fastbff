@@ -11,6 +11,7 @@ from anyio import CapacityLimiter
 from anyio.lowlevel import RunVar
 
 from fastbff.exceptions import QueryNotRegisteredError
+from fastbff.exceptions import ResolveError
 from fastbff.exceptions import ResolveRegistrationError
 from fastbff.resolve import apply_render
 
@@ -139,13 +140,22 @@ class QueryExecutor:
             bucket_key = self._cache.query_key(query_obj, ids_field)
 
             async def entity_fetcher(missing: frozenset[Any]) -> dict[Any, Any]:
-                return await validated_call({param_name: query_obj.model_copy(update={ids_field: missing})})
+                return await validated_call(
+                    {param_name: query_obj.model_copy(update={ids_field: annotation.ids_container(missing)})}
+                )
 
             result = await self._cache.get_or_fetch_entities(bucket_key, ids, entity_fetcher)
             return result  # type: ignore[return-value]
 
         cache_key = self._cache.query_key(query_obj)
         return await self._cache.get_or_call(cache_key, lambda: validated_call(query_kwargs))
+
+    def key_normalizer(self, resolve: Any) -> Callable[[Any], Any]:
+        """Resolve keys must have the same type at collection and substitution."""
+        annotation = self._query_annotations.get(resolve.query_type)
+        if annotation is not None and annotation.key_adapter is not None:
+            return annotation.key_adapter.validate_python
+        return lambda key: key
 
     async def resolve_ids(self, resolve: Any, ids: frozenset[Any]) -> dict[Any, Any]:
         """Fetch the ``dict[key, value]`` backing a :class:`~fastbff.resolve.Resolve` field.
@@ -167,8 +177,14 @@ class QueryExecutor:
                 'A Resolve(QueryType) field must point at an EntityQuery so its ids field '
                 'can be populated with the collected keys.',
             )
-        query = query_type(**{annotation.ids_field: ids})
-        return await self.fetch(query)
+        name = annotation.ids_field
+        alias = query_type.model_fields[name].validation_alias
+        query = query_type(**{alias if isinstance(alias, str) else name: annotation.ids_container(ids)})
+        if frozenset(getattr(query, name)) != ids:
+            raise ResolveError(
+                f'{query_type.__name__} changed the collected ids. Use a custom resolver for key transformations.',
+            )
+        return await self.fetch(query.model_copy(update={name: annotation.ids_container(ids)}))
 
 
 class SyncQueryExecutor:

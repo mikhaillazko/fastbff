@@ -221,6 +221,17 @@ class FastBFF:
                         'before mounting.',
                     )
 
+                required = [
+                    name
+                    for name, info in query_type.model_fields.items()
+                    if name != registered.ids_field and info.is_required()
+                ]
+                if required:
+                    raise ResolveRegistrationError(
+                        f'Resolve({query_type.__name__}) cannot supply required fields {required}. '
+                        'Use Resolve(resolver=...) to provide them.',
+                    )
+
     def finalize(self) -> Callable:
         """Synthesize ``provide_query_executor`` from the current registrations.
 
