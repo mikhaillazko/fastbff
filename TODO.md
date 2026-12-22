@@ -36,6 +36,7 @@ records the reason, the behavior to expect and how it was checked. Follow
 - [x] A12b Verify output types involving generic Pydantic response models
 - [x] A9b Handle decorated asynchronous calls and malformed resolver results
 - [x] A19a Keep the public type contracts under continuous checks
+- [x] A5b Accept multi-column SQLAlchemy 2.1 selects in typed callers
 - [ ] A19 Update the public guide and verify distributions
 
 ## Decisions and evidence
@@ -356,6 +357,15 @@ decorated signatures, async and sync DTO results, typed entity lookups,
 mock factories and SQLAlchemy projections. Keep these assertions out of
 the published package. All three locked interpreters and the newest ty
 accepted them. A temporary incorrect fetch type was rejected as expected.
+
+### A5b · Multi-column projections on SQLAlchemy 2.1
+
+Checking the README against SQLAlchemy 2.1.10 exposed a type error.
+Select[Any] describes a single selected value under its variadic typing.
+Accept Select of any width while keeping the result overloads precise.
+Static assertions now use a real two-column statement. All six README
+examples type-check with both SQLAlchemy 2.0.49 and 2.1.10. All seven
+projection and integration tests passed on both versions.
 
 ## Other backlog
 

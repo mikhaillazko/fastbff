@@ -7,6 +7,8 @@ from typing import assert_type
 
 from pydantic import BaseModel
 from sqlalchemy import Select
+from sqlalchemy import literal
+from sqlalchemy import select
 
 from fastbff import EntityQuery
 from fastbff import FastBFF
@@ -76,3 +78,6 @@ def check_projections(converter: SqlalchemyConverter, statement: Select[Any]) ->
     assert_type(converter.execute_one(statement), dict[str, Any] | None)
     assert_type(converter.execute_all(statement, row_type=TeamRow), list[TeamRow])
     assert_type(converter.execute_one(statement, row_type=TeamRow), TeamRow | None)
+    two_columns = select(literal(1).label('id'), literal(2).label('owner'))
+    assert_type(converter.execute_all(two_columns), list[dict[str, Any]])
+    assert_type(converter.execute_one(two_columns, row_type=TeamRow), TeamRow | None)

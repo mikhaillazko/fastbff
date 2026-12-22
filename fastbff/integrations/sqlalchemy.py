@@ -35,14 +35,12 @@ class SqlalchemyConverter:
         self.session = session
 
     @overload
-    def execute_all[T](self, statement: Select[Any], *, row_type: type[T]) -> list[T]: ...
+    def execute_all[T](self, statement: Select, *, row_type: type[T]) -> list[T]: ...
 
     @overload
-    def execute_all(self, statement: Select[Any], return_type: Any = None) -> list[Row]: ...
+    def execute_all(self, statement: Select, return_type: Any = None) -> list[Row]: ...
 
-    def execute_all(
-        self, statement: Select[Any], return_type: Any = None, *, row_type: type | None = None
-    ) -> list[Any]:
+    def execute_all(self, statement: Select, return_type: Any = None, *, row_type: type | None = None) -> list[Any]:
         """Run the select and project the complete result."""
         adapter = _adapter(return_type, row_type)
         rows = self.session.execute(statement).mappings()
@@ -51,12 +49,12 @@ class SqlalchemyConverter:
         return [adapter.validate_python(dict(row)) for row in rows]
 
     @overload
-    def execute_one[T](self, statement: Select[Any], *, row_type: type[T]) -> T | None: ...
+    def execute_one[T](self, statement: Select, *, row_type: type[T]) -> T | None: ...
 
     @overload
-    def execute_one(self, statement: Select[Any], return_type: Any = None) -> Row | None: ...
+    def execute_one(self, statement: Select, return_type: Any = None) -> Row | None: ...
 
-    def execute_one(self, statement: Select[Any], return_type: Any = None, *, row_type: type | None = None) -> Any:
+    def execute_one(self, statement: Select, return_type: Any = None, *, row_type: type | None = None) -> Any:
         """Return the first projected row or None when the select matched nothing."""
         adapter = _adapter(return_type, row_type)
         row = self.session.execute(statement).mappings().first()
