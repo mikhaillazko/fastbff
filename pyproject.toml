@@ -71,6 +71,7 @@ exclude = [
 [tool.pytest.ini_options]
 testpaths = ["fastbff", "."]
 python_files = ["*_test.py"]
+filterwarnings = ["error::ResourceWarning", "error::pytest.PytestUnraisableExceptionWarning"]
 
 [tool.coverage.run]
 source = ["fastbff"]

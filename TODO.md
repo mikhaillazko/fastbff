@@ -29,7 +29,7 @@ records the reason, the behavior to expect and how it was checked. Follow
 - [x] A18a Preserve recursive fields on the oldest FastAPI combination
 - [x] A18b Exercise new FastAPI dependency lifetimes and concurrency
 - [x] A18 Verify FastAPI compatibility and expand CI coverage
-- [ ] A18c Close database and HTTP test resources on every path
+- [x] A18c Close database and HTTP test resources on every path
 - [ ] A19 Update the public guide and verify distributions
 
 ## Decisions and evidence
@@ -288,6 +288,15 @@ led to A18c. Both new unlocked CI combinations passed uv pip check and
 the suite. Minimum passed 173 with seven unsupported features skipped,
 latest passed 180. FastAPI 0.139.0 and 0.141.1 each passed 174 and skipped
 six. The workflow was validated locally, without running GitHub Actions.
+
+### A18c · Test teardown
+
+The five SQLite warnings came from converter unit tests that returned live
+sessions with no cleanup. Close sessions, dispose engines, remove SQL event
+listeners and use TestClient contexts. Make resource and unraisable
+warnings test failures. Python 3.13 and 3.14 passed 180 tests without the
+warnings. The minimum stack passed 173 with seven skips and third-party
+deprecation warnings from the older HTTP stack.
 
 ## Other backlog
 
