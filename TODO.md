@@ -34,6 +34,8 @@ records the reason, the behavior to expect and how it was checked. Follow
 - [x] A6b Make entity ID inputs reusable and validate their shape
 - [x] A4b Accept typed rows and constraints nested inside output containers
 - [x] A12b Verify output types involving generic Pydantic response models
+- [x] A9b Handle decorated asynchronous calls and malformed resolver results
+- [ ] A19a Keep the public type contracts under continuous checks
 - [ ] A19 Update the public guide and verify distributions
 
 ## Decisions and evidence
@@ -337,6 +339,15 @@ A tuple wrapper keeps Annotated constraints intact. No hidden fields appear
 on user queries. Reuse Pydantic's specialized class and reject unbound
 collection arguments at registration. All 18 output tests passed on the
 minimum stack and locked Python 3.12 and 3.14.
+
+### A9b · Decorated calls and resolver results
+
+A synchronous wrapper can hide a coroutine function. Wait for the worker,
+then await its result on the loop when appropriate. Close an unstarted
+coroutine if cancellation wins. Require a mapping from a relation resolver
+so an accidental list cannot silently drop keys. The eight invocation
+and lifetime tests passed on the minimum stack and locked Python 3.12
+and 3.14.
 
 ## Other backlog
 

@@ -138,6 +138,8 @@ async def _render_resolve(
     )
     with observation:
         result_map = await executor.resolve_ids(field.resolve, frozenset(ids)) if ids else {}
+        if not isinstance(result_map, Mapping):
+            raise ResolveError(f'{field.name} requires a resolver returning a mapping keyed by the requested IDs.')
     if field.is_collection:
         return [[result_map[k] for k in items if k in result_map] for items in keys]
     return [result_map.get(key) if key is not None else None for key in keys]

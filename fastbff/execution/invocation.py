@@ -4,6 +4,8 @@ import asyncio
 from collections.abc import Callable
 from contextlib import suppress
 from functools import partial
+from inspect import isawaitable
+from inspect import iscoroutine
 from inspect import iscoroutinefunction
 from typing import Any
 
@@ -35,11 +37,16 @@ async def invoke(func: Callable, /, *args: Any, **kwargs: Any) -> Any:
         anyio.to_thread.run_sync(partial(func, *args, **kwargs), limiter=_worker_limiter()),
     )
     try:
-        return await asyncio.shield(worker)
+        result = await asyncio.shield(worker)
     except asyncio.CancelledError:
         with anyio.CancelScope(shield=True):
             while not worker.done():
                 with suppress(asyncio.CancelledError):
                     await asyncio.shield(worker)
-        worker.result()  # propagate any failure during cleanup
+        abandoned = worker.result()  # propagate any failure during cleanup
+        if iscoroutine(abandoned):
+            abandoned.close()
         raise
+    # A synchronous decorator may preserve an async handler's signature
+    # and return its coroutine. Run that coroutine on the original loop.
+    return await result if isawaitable(result) else result
