@@ -107,5 +107,5 @@ force-single-line = true
 quote-style = "single"
 
 [tool.ty.src]
-include = ["fastbff"]
+include = ["fastbff", "integration_tests/typing_contracts.py"]
 exclude = ["**/*_test.py"]

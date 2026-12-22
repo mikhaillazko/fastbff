@@ -35,7 +35,7 @@ records the reason, the behavior to expect and how it was checked. Follow
 - [x] A4b Accept typed rows and constraints nested inside output containers
 - [x] A12b Verify output types involving generic Pydantic response models
 - [x] A9b Handle decorated asynchronous calls and malformed resolver results
-- [ ] A19a Keep the public type contracts under continuous checks
+- [x] A19a Keep the public type contracts under continuous checks
 - [ ] A19 Update the public guide and verify distributions
 
 ## Decisions and evidence
@@ -348,6 +348,14 @@ coroutine if cancellation wins. Require a mapping from a relation resolver
 so an accidental list cannot silently drop keys. The eight invocation
 and lifetime tests passed on the minimum stack and locked Python 3.12
 and 3.14.
+
+### A19a · Static API checks
+
+Include a type-check-only consumer in the existing ty check. Assert
+decorated signatures, async and sync DTO results, typed entity lookups,
+mock factories and SQLAlchemy projections. Keep these assertions out of
+the published package. All three locked interpreters and the newest ty
+accepted them. A temporary incorrect fetch type was rejected as expected.
 
 ## Other backlog
 

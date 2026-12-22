@@ -1,0 +1,78 @@
+"""Static regression checks for application code. Checked by ty, outside the package."""
+
+from typing import Annotated
+from typing import Any
+from typing import TypedDict
+from typing import assert_type
+
+from pydantic import BaseModel
+from sqlalchemy import Select
+
+from fastbff import EntityQuery
+from fastbff import FastBFF
+from fastbff import Query
+from fastbff import QueryExecutor
+from fastbff import QueryExecutorMock
+from fastbff import QueryRouter
+from fastbff import Resolve
+from fastbff import SyncQueryExecutor
+from fastbff.sqlalchemy import SqlalchemyConverter
+
+
+class Person(BaseModel):
+    id: int
+
+
+class People(EntityQuery[int, Person]):
+    ids: frozenset[int]
+
+
+class Team(BaseModel):
+    owner: Annotated[Person | None, Resolve(People)]
+
+
+class TeamRow(TypedDict):
+    owner: int
+
+
+class Teams(Query[list[Team]]):
+    pass
+
+
+router = QueryRouter()
+
+
+@router.queries
+async def people(q: People) -> dict[int, Person]:
+    return {i: Person(id=i) for i in q.ids}
+
+
+@router.queries(Teams)
+def teams() -> list[TeamRow]:
+    return [{'owner': 3}]
+
+
+app = FastBFF()
+app.include_router(router)
+
+
+async def check_fetch(ex: QueryExecutor, mock: QueryExecutorMock) -> None:
+    query = People(ids=frozenset({3}))
+    assert_type(await people(query), dict[int, Person])
+    assert_type(teams(), list[TeamRow])
+    assert_type(await ex.fetch(query), dict[int, Person])
+    assert_type(await ex.fetch(Teams()), list[Team])
+    assert_type(await mock.fetch(Teams()), list[Team])
+    assert_type(QueryExecutorMock.create(app.query_annotations, strict=True), QueryExecutorMock)
+    assert_type(app.executor_for(Teams)(), QueryExecutor)
+
+
+def check_sync_fetch(sync: SyncQueryExecutor) -> None:
+    assert_type(sync.fetch(Teams()), list[Team])
+
+
+def check_projections(converter: SqlalchemyConverter, statement: Select[Any]) -> None:
+    assert_type(converter.execute_all(statement), list[dict[str, Any]])
+    assert_type(converter.execute_one(statement), dict[str, Any] | None)
+    assert_type(converter.execute_all(statement, row_type=TeamRow), list[TeamRow])
+    assert_type(converter.execute_one(statement, row_type=TeamRow), TeamRow | None)
