@@ -37,7 +37,8 @@ records the reason, the behavior to expect and how it was checked. Follow
 - [x] A9b Handle decorated asynchronous calls and malformed resolver results
 - [x] A19a Keep the public type contracts under continuous checks
 - [x] A5b Accept multi-column SQLAlchemy 2.1 selects in typed callers
-- [ ] A19 Update the public guide and verify distributions
+- [x] A19 Update the public guide and verify distributions
+- [ ] A19b Check the installed wheel and current SQLAlchemy typing in CI
 
 ## Decisions and evidence
 
@@ -366,6 +367,22 @@ Accept Select of any width while keeping the result overloads precise.
 Static assertions now use a real two-column statement. All six README
 examples type-check with both SQLAlchemy 2.0.49 and 2.1.10. All seven
 projection and integration tests passed on both versions.
+
+### A19 · Public guide and packaging
+
+Show scoped async and sync routes as the quickstart. Cover existing class
+injection, binding behavior, migration, sequential execution, resource
+ownership, observer semantics, custom keys, typed rows and strict mocks.
+Keep historical ADRs with links to this log. Refresh contributor guidance
+and the development changelog. Exercise the quickstart directly in pytest.
+
+Built a wheel from the source distribution with uv build. Both archives
+contained all 35 package files including py.typed and excluded test modules.
+Installed the base wheel without SQLAlchemy on Python 3.12 and the source
+distribution with the SQLAlchemy extra on 3.14. Both served the expected
+HTTP responses and OpenAPI from isolated interpreters. All six guide
+examples ran against the extra, including a real SQLite projection.
+The full pre-commit suite passed. No version bump, tag or publication.
 
 ## Other backlog
 

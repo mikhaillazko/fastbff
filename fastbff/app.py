@@ -1,12 +1,7 @@
-"""Top-level :class:`FastBFF` app — owns query registrations and plugs into a
-user-owned FastAPI application via :meth:`FastBFF.mount`.
+"""Compose query registrations and expose selected plans to FastAPI.
 
-DI uses FastAPI's own ``solve_dependencies``: at finalize time fastbff
-synthesizes a ``provide_query_executor`` factory whose signature declares the
-union of every handler's and resolver's ``Annotated[..., Depends(...)]`` params
-as keyword-only parameters. FastAPI resolves that graph once per request and
-hands the resolved values to the :class:`QueryExecutor`. A second override
-provides the :class:`SyncQueryExecutor` facade for sync endpoints.
+The adapter generates keyword-only dependencies. FastAPI owns their
+resolution, caching, overrides and teardown for each request.
 """
 
 from collections.abc import Callable
@@ -38,21 +33,16 @@ class FastBFF:
     when all concurrently used dependencies support overlapping calls.
     Explicit concurrent calls to ``fetch`` are controlled by their caller.
 
-    Wiring is two-phase:
+    Register handlers using @app.queries or include_router. Supply
+    executor_for(*queries) or sync_executor_for(*queries) to Depends on
+    each endpoint. Include the roots of dynamic fetches. Relation queries
+    are discovered automatically from the output models.
 
-    1. Register handlers with ``@app.queries`` (or merge a :class:`QueryRouter`
-       via :meth:`include_router`).
-    2. Call :meth:`finalize` (implicitly via :meth:`mount`) to synthesize the
-       ``provide_query_executor`` factory from the union of all registered query
-       and discovered resolver deps. Re-finalize is supported; the factory is
-       rebuilt if new handlers were added. Mount again on each FastAPI app
-       to install the new graph; existing providers keep their old snapshot.
+    For class-based injection, mount the full registry on each FastAPI
+    host. Mount again after registering new handlers. Existing providers
+    keep their original snapshot.
 
-    Async endpoints declare ``Annotated[QueryExecutor, Depends(QueryExecutor)]``
-    and ``await query_executor.fetch(...)``; sync endpoints declare
-    ``Annotated[SyncQueryExecutor, Depends(SyncQueryExecutor)]`` and
-    ``sync_query_executor.fetch(...)``. :meth:`mount` registers the overrides
-    for both in ``fastapi_app.dependency_overrides``.
+    on_event accepts a synchronous observer of query and relation events.
     """
 
     def __init__(self, *, parallel: bool = False, on_event: Observer | None = None) -> None:

@@ -5,8 +5,8 @@ Public surface
 
 App / Router
 ~~~~~~~~~~~~
-- :class:`FastBFF` — composition root: bundles the queries registry and exposes
-  FastAPI-native DI via :meth:`FastBFF.mount`.
+- :class:`FastBFF` — compose queries and expose route-specific FastAPI
+  dependencies with :meth:`FastBFF.executor_for` or mount the full graph.
 - :class:`QueryRouter` — local registration scope, attached via
   :meth:`FastBFF.include_router`.
 
@@ -25,8 +25,9 @@ Composition
 ~~~~~~~~~~~
 - :class:`Resolve` — field annotation declaring how a relation field is
   populated (``Resolve(SomeEntityQuery)`` or ``Resolve(resolver=fn)``). The
-  executor runs a plan → concurrent-fetch → merge pipeline; ``model_validate``
-  stays context-free.
+  executor batches and merges rows before output validation. Parallel
+  field resolution is opt-in.
+- :class:`QueryEvent` and :class:`ResolveEvent` — optional execution metrics.
 
 Exceptions
 ~~~~~~~~~~

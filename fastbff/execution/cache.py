@@ -94,13 +94,12 @@ _producer = ContextVar[_Flight | None]('fastbff_producer', default=None)
 class QueryCache:
     """Dual-level result cache scoped to a single request.
 
-    - Call-level   : memoises exact ``(func, kwargs)`` pairs.
-    - Entity-level : stores individual ``dict[K, V]`` entries so overlapping id
-                     sets (e.g. ``{1,2,3}`` then ``{2,3,4}``) only fetch the
-                     missing ids.
+    Call caching uses the concrete query type and its value identity.
+    Entity caching tracks individual keys and absences, so overlapping
+    requests fetch only the missing IDs.
 
-    The cache is **loop-native**: every method is a coroutine and all mutations
-    happen on the event loop between ``await`` points, so no thread lock is
+    The cache is loop-local. All mutations happen on the event loop
+    between ``await`` points, so no thread lock is
     needed. A call or a batch of missing IDs shares one in-flight result.
     Disjoint IDs in the same bucket can progress independently.
     """

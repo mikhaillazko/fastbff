@@ -1,9 +1,7 @@
 """Public exception hierarchy for ``fastbff``.
 
-All errors raised by the library subclass :class:`FastBFFError` so callers
-can catch them with a single ``except`` clause. Sub-exceptions are typed by
-concern (registration, caching, dependency resolution) so that targeted
-handling is also possible.
+Library-specific errors subclass :class:`FastBFFError`. Pydantic validation,
+handler exceptions and framework exceptions keep their original types.
 """
 
 

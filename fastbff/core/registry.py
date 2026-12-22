@@ -1,14 +1,7 @@
-"""Carrier for pending query registrations.
+"""Append-only query registrations with atomic router merges.
 
-A :class:`QueryRouter` gathers query handlers with their type metadata. When
-the router is merged into a :class:`FastBFF` app via
-:meth:`FastBFF.include_router`, its registrations join the union of handlers
-scanned by :meth:`FastBFF.finalize` to synthesize the ``provide_query_executor``
-factory.
-
-Resolvers are not registered here — they are discovered from the ``Resolve``
-fields of the response models a query returns, so a resolver's ``Depends(...)``
-params are collected without a second decorator.
+A resolver belongs to the field that references it. Compilation discovers
+these callables through the response plan without a separate decorator.
 """
 
 from collections.abc import Callable

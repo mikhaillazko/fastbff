@@ -1,9 +1,8 @@
 """SQLAlchemy extension for fastbff.
 
-Optional extra — install with ``pip install fastbff[sqlalchemy]``. Provides
-:class:`SqlalchemyConverter`, a per-request helper that executes a
-SQLAlchemy ``Select`` and projects rows into the shape fastbff's auto-wrap
-expects, so handlers don't hand-build ``[{...} for row in ...]`` lists.
+Install with ``pip install 'fastbff[sqlalchemy]'``. The converter returns
+raw row dictionaries or validates an explicit row type. Query execution
+owns the final DTO validation and relation loading.
 """
 
 from fastbff.integrations.sqlalchemy import SqlalchemyConverter

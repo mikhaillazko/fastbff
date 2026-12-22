@@ -31,12 +31,12 @@ def _specialize_output(parameters: tuple[Any, ...], output: Any, args: tuple[Any
 
 
 class Query[T](BaseModel):
-    """Typed query object. ``T`` is the return type of the registered handler.
+    """Typed query object. ``T`` is the validated result of executor.fetch.
 
     Capture the output type when the generic is specialized. Concrete
     subclasses inherit it, including entities and generic query families.
 
-    A plain ``Query[T]`` gets **call-level** caching (keyed by handler + args).
+    A plain ``Query[T]`` gets call-level caching by query class and field values.
     To opt into **entity-level** caching (overlapping id sets share cached
     entries, only missing ids are fetched), subclass :class:`EntityQuery`.
     """

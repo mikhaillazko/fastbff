@@ -35,21 +35,18 @@ class QueryExecutor:
     - Entity-level for :class:`EntityQuery` — overlapping id sets share cached
       entries, only missing ids are fetched.
 
-    Async handlers run **directly on the event loop**; sync handlers are
-    offloaded to an anyio worker thread with a separate worker allowance, so a request-scoped
-    resource is touched off-loop only while the sync handler runs. When a
-    query's result model declares :class:`~fastbff.Resolve` fields,
-    :meth:`fetch` runs the render pipeline (plan → batch fetch → merge).
+    Async handlers run on the event loop. Sync handlers run on AnyIO
+    workers with separate capacity and no thread-affinity guarantee.
+    Relation fields run in sequence unless parallel=True is requested.
+    The declared output is validated before it enters the cache.
 
-    The executor also carries the resolved dependency map for every registered
-    handler / resolver. Dependencies are resolved once per request by FastAPI
-    and handed to :meth:`create`; dispatch is a dict lookup.
+    A FastAPI provider supplies the resolved dependencies for the selected
+    handler and resolver graph. Use Depends(app.executor_for(QueryType))
+    to make these dependencies visible when declaring a route.
 
-    ``__init__`` is intentionally parameterless so an endpoint can declare
-    ``Annotated[QueryExecutor, Depends(QueryExecutor)]`` and FastAPI sees an
-    empty signature; the mount-time override supplies the real instance. Build a
-    populated executor with :meth:`create`. Sync endpoints inject
-    :class:`SyncQueryExecutor` instead.
+    The constructor stays parameterless for class-based injection through
+    FastBFF.mount. Use create() for standalone execution. Sync endpoints
+    inject SyncQueryExecutor instead.
     """
 
     def __init__(self) -> None:
