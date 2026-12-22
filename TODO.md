@@ -26,6 +26,8 @@ records the reason, the behavior to expect and how it was checked. Follow
 - [x] A15 Add execution diagnostics and tracing hooks
 - [x] A16 Organize internal modules and preserve public imports
 - [x] A17 Exercise large batches, deep graphs and cache properties
+- [x] A18a Preserve recursive fields on the oldest FastAPI combination
+- [ ] A18b Exercise new FastAPI dependency lifetimes and concurrency
 - [ ] A18 Verify FastAPI compatibility and expand CI coverage
 - [ ] A19 Update the public guide and verify distributions
 
@@ -242,6 +244,15 @@ A 10,000-row page with duplicate keys and one missing key issued one batch
 of 251 distinct IDs. An 80-level tree reused four entity results. A route
 selecting two of 250 handlers invoked just those two dependencies in
 registration order. Both environments passed 174 tests.
+
+### A18a · Lower-bound compatibility
+
+FastAPI 0.100.0 excludes Pydantic 2.0.0 and 2.0.1. On Python 3.12 with
+Pydantic 2.0.2 and AnyIO 3.4.0, model_rebuild() left quoted collection
+members in model_fields. This lost a nested Resolve edge and missed a
+cycle. Fall back to get_type_hints only for unresolved members. The lower
+bound passed 173 tests with one unsupported yield-scope test skipped.
+Keep support for existing applications on that combination.
 
 ## Other backlog
 

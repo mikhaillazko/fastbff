@@ -11,9 +11,11 @@ from types import MappingProxyType
 from types import UnionType
 from typing import Annotated
 from typing import Any
+from typing import ForwardRef
 from typing import Union
 from typing import get_args
 from typing import get_origin
+from typing import get_type_hints
 
 from pydantic import BaseModel
 from pydantic import PydanticUndefinedAnnotation
@@ -94,6 +96,14 @@ def _unwrap(t: Any) -> Any:
             return t
 
 
+def _field_target(annotation: Any) -> tuple[bool, Any]:
+    core = _unwrap(annotation)
+    if get_origin(core) in (list, tuple, set, frozenset, Sequence):
+        args = get_args(core)
+        return True, _unwrap(args[0]) if args else Any
+    return False, core
+
+
 def _inspect_fields(model: Model) -> Iterator[ResolveField | NestedField]:
     try:
         # A no-op for complete models. Forward references may have been
@@ -101,15 +111,21 @@ def _inspect_fields(model: Model) -> Iterator[ResolveField | NestedField]:
         model.model_rebuild()
     except PydanticUndefinedAnnotation as exc:
         raise ResolveRegistrationError(f'Cannot resolve fields of {model.__name__}. {exc}') from exc
+    hints = None
     for name, info in model.model_fields.items():
         resolves = [marker for marker in info.metadata if isinstance(marker, Resolve)]
         if len(resolves) > 1:
             raise ResolveRegistrationError(f'{model.__name__}.{name} has multiple Resolve annotations.')
-        core = _unwrap(info.annotation)
-        collection = get_origin(core) in (list, tuple, set, frozenset, Sequence)
-        if collection:
-            args = get_args(core)
-            core = _unwrap(args[0]) if args else Any
+        collection, core = _field_target(info.annotation)
+        # Older Pydantic 2 releases rebuild validation schemas but may leave
+        # strings inside model_fields, e.g. list['Child']. Resolve only those.
+        if isinstance(core, (str, ForwardRef)):
+            try:
+                if hints is None:
+                    hints = get_type_hints(model, localns={model.__name__: model}, include_extras=True)
+                collection, core = _field_target(hints[name])
+            except (NameError, KeyError, TypeError) as exc:
+                raise ResolveRegistrationError(f'Cannot resolve {model.__name__}.{name}. {exc}') from exc
         alias = info.validation_alias if isinstance(info.validation_alias, str) else None
         if resolves:
             yield ResolveField(name, alias, collection, not info.is_required(), resolves[0])
