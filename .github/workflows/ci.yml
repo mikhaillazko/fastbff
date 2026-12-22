@@ -94,13 +94,27 @@ jobs:
         if: matrix.stack == 'latest'
         run: |
           uv pip install --upgrade ".[sqlalchemy]" "pytest>=8.4" "hypothesis>=6.100" \
-            "httpx>=0.27" "httpx2>=2.0"
+            "httpx>=0.27" "httpx2>=2.0" ty
+
+      - name: Check public typing with current dependencies
+        if: matrix.stack == 'latest'
+        run: .venv/bin/ty check fastbff integration_tests/typing_contracts.py
 
       - name: Check installed dependencies and run the suite
         run: |
           uv pip check
           uv pip list
           .venv/bin/python -m pytest -rs
+
+      - name: Run the quickstart against the installed base wheel
+        if: matrix.stack == 'latest'
+        run: |
+          uv build
+          uv venv --python ${{ matrix.python-version }} "$RUNNER_TEMP/fastbff-wheel"
+          python_bin="$RUNNER_TEMP/fastbff-wheel/bin/python"
+          uv pip install --python "$python_bin" dist/*.whl "pytest>=8.4" "httpx2>=2.0"
+          "$python_bin" -I -c "from importlib.resources import files; assert files('fastbff').joinpath('py.typed').is_file()"
+          "$python_bin" -I -m pytest --import-mode=importlib --noconftest integration_tests/readme_test.py
 
   audit:
     name: pip-audit (dependency vulnerabilities)

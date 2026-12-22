@@ -38,7 +38,7 @@ records the reason, the behavior to expect and how it was checked. Follow
 - [x] A19a Keep the public type contracts under continuous checks
 - [x] A5b Accept multi-column SQLAlchemy 2.1 selects in typed callers
 - [x] A19 Update the public guide and verify distributions
-- [ ] A19b Check the installed wheel and current SQLAlchemy typing in CI
+- [x] A19b Check the installed wheel and current SQLAlchemy typing in CI
 
 ## Decisions and evidence
 
@@ -383,6 +383,34 @@ distribution with the SQLAlchemy extra on 3.14. Both served the expected
 HTTP responses and OpenAPI from isolated interpreters. All six guide
 examples ran against the extra, including a real SQLite projection.
 The full pre-commit suite passed. No version bump, tag or publication.
+
+### A19b · Repeatable package checks
+
+The latest-dependencies CI job also runs the consumer type assertions.
+Build the source and wheel packages, install the wheel in a separate
+environment without the SQLAlchemy extra, check py.typed and run the README
+test in isolated import mode. The local Python 3.14 reproduction passed.
+Parsed the workflow YAML and checked its shell syntax. GitHub Actions and
+release workflows were not triggered.
+
+## Latest local verification · 2026-12-23
+
+| FastAPI | Python | Pydantic | Passed | Feature skips | Coverage |
+| --- | --- | --- | ---: | ---: | ---: |
+| 0.168.4, locked | 3.12.13 | 2.13.1 | 194 | 0 | 94.39% |
+| 0.168.4, locked | 3.13.11 | 2.13.1 | 194 | 0 | 94.39% |
+| 0.168.4, locked | 3.14.10 | 2.13.1 | 194 | 0 | 94.26% |
+| 0.168.4, latest dependencies | 3.12.13 and 3.14.10 | 2.14.4 | 194 each | 0 | — |
+| 0.141.1, review stack | 3.12.13 | 2.13.4 | 188 | 6 | — |
+| 0.139.0, original lock plus Hypothesis | 3.12.13 | 2.13.1 | 188 | 6 | — |
+| 0.100.0, minimum | 3.12.13 | 2.0.2 | 187 | 7 | — |
+
+Coverage includes branches. The newest FastAPI stacks ran without warnings.
+Older stacks emitted third-party deprecation warnings. Six checks require
+lifespan dependencies or concurrency limits and one needs yield scopes.
+All 13 review probes passed on Python 3.12 and 3.14 using the two explicit
+options recorded under A13. Ruff, ty, pre-commit, lock consistency and
+isolated installation checks passed.
 
 ## Other backlog
 
