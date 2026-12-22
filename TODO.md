@@ -8,7 +8,7 @@ records the reason, the behavior to expect and how it was checked. Follow
 ## Progress
 
 - [x] A0 Restore the reviewed dependency and handler registration guarantees
-- [ ] A1 Prevent synchronous worker pool starvation
+- [x] A1 Prevent synchronous worker pool starvation
 - [ ] A2 Define resource ownership and make parallel resolution explicit
 - [ ] A3 Preserve cache identity and add custom keys
 - [ ] A4 Validate every query output separately from relation resolution
@@ -53,6 +53,14 @@ survive provider rebuilds, binds reach mounted hosts, and old providers keep
 their registry snapshot. A handler with no query declaration fails at
 registration. FastAPI 0.139.0 and 0.168.4 each passed all 93 tests on Python
 3.12. Both warned about Starlette's transition from httpx to httpx2.
+
+### A1 · Sync worker capacity
+
+Sync handlers and resolvers share a separate AnyIO capacity limiter with
+40 tokens per event loop. This bounds additional work across requests even
+when synchronous endpoints hold all default worker slots. It does not pin
+resources to a thread. A real ASGI request with a single default worker
+now finishes without increasing that limit. All 94 locked tests passed.
 
 ## Other backlog
 

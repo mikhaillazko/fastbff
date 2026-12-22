@@ -7,6 +7,8 @@ from typing import Self
 
 import anyio.from_thread
 import anyio.to_thread
+from anyio import CapacityLimiter
+from anyio.lowlevel import RunVar
 
 from fastbff.exceptions import QueryNotRegisteredError
 from fastbff.exceptions import ResolveRegistrationError
@@ -14,6 +16,18 @@ from fastbff.exceptions import ResolveRegistrationError
 from .query import Query
 from .query_annotation import QueryAnnotation
 from .query_cache import QueryCache
+
+_workers = RunVar[CapacityLimiter]('fastbff_sync_workers')
+
+
+def _worker_limiter() -> CapacityLimiter:
+    """Share one bounded allowance per loop, independent of Starlette's workers."""
+    limiter = _workers.get(None)
+    if limiter is None:
+        # A sync endpoint may hold the last default token while waiting for us.
+        limiter = CapacityLimiter(40)
+        _workers.set(limiter)
+    return limiter
 
 
 class QueryExecutor:
@@ -89,17 +103,10 @@ class QueryExecutor:
         return out
 
     async def _call(self, func: Callable, /, *args: Any, **kwargs: Any) -> Any:
-        """Invoke a handler / resolver, bridging on the correct thread.
-
-        Async callables are awaited directly on the loop (no worker thread, so
-        async composition never exhausts the pool). Sync callables are offloaded
-        to a single anyio worker thread via :func:`anyio.to_thread.run_sync`,
-        preserving thread affinity for whatever request-scoped resource they
-        touch.
-        """
+        """Offload sync calls independently of endpoint capacity, without thread affinity."""
         if iscoroutinefunction(func):
             return await func(*args, **kwargs)
-        return await anyio.to_thread.run_sync(partial(func, *args, **kwargs))
+        return await anyio.to_thread.run_sync(partial(func, *args, **kwargs), limiter=_worker_limiter())
 
     async def fetch[T](self, query_obj: Query[T]) -> T:
         query_type = type(query_obj)
