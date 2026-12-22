@@ -9,7 +9,7 @@ records the reason, the behavior to expect and how it was checked. Follow
 
 - [x] A0 Restore the reviewed dependency and handler registration guarantees
 - [x] A1 Prevent synchronous worker pool starvation
-- [ ] A2 Define resource ownership and make parallel resolution explicit
+- [x] A2 Define resource ownership and make parallel resolution explicit
 - [ ] A3 Preserve cache identity and add custom keys
 - [ ] A4 Validate every query output separately from relation resolution
 - [ ] A5 Give SQLAlchemy callers truthful raw row types
@@ -61,6 +61,17 @@ Sync handlers and resolvers share a separate AnyIO capacity limiter with
 when synchronous endpoints hold all default worker slots. It does not pin
 resources to a thread. A real ASGI request with a single default worker
 now finishes without increasing that limit. All 94 locked tests passed.
+
+### A2 · Resource ownership
+
+Resolve siblings and nested batches run sequentially by default. Opt into
+`FastBFF(parallel=True)` or `QueryExecutor.create(..., parallel=True)` for
+independent resources. Batching still collects a whole page at a time.
+Callers creating their own concurrent fetch tasks must provide safe
+dependencies too. This avoids trying to infer resource safety from types
+or locking across arbitrary user code. The shared-session and one-worker
+review probes passed. The 96 locked tests include an opt-in rendezvous
+and verification of session reuse and cleanup.
 
 ## Other backlog
 

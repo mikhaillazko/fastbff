@@ -11,7 +11,7 @@ and :func:`render` turns a page of raw rows into validated models in three
 phases owned by the executor (the DataLoader / GraphQL-executor separation):
 
 1. **PLAN**  — walk raw rows once, collect the id-set per :class:`Resolve` field.
-2. **FETCH** — one bulk call per field, all fields concurrent (``asyncio.gather``).
+2. **FETCH** — one bulk call per field, optionally in parallel.
 3. **MERGE** — substitute resolved values into rows, then ``model_validate`` each
    row (context-free, side-effect-free).
 
@@ -232,11 +232,18 @@ async def render(model: type[BaseModel], rows: Sequence[Any], executor: Any) -> 
 
     dict_rows = [dict(row) for row in row_list]
 
-    tasks = [_render_resolve(field, dict_rows, executor) for field in resolve_fields]
-    tasks += [_render_nested(field, dict_rows, executor) for field in nested_fields]
-    columns = await asyncio.gather(*tasks)
-
     all_fields = [*resolve_fields, *nested_fields]
+
+    async def column_for(field: ResolveField | NestedField) -> list[Any]:
+        if isinstance(field, ResolveField):
+            return await _render_resolve(field, dict_rows, executor)
+        return await _render_nested(field, dict_rows, executor)
+
+    if executor.parallel and len(all_fields) > 1:
+        columns = await asyncio.gather(*(column_for(field) for field in all_fields))
+    else:
+        columns = [await column_for(field) for field in all_fields]
+
     for field, column in zip(all_fields, columns, strict=True):
         for row, value in zip(dict_rows, column, strict=True):
             row[field.name] = value

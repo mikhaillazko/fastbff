@@ -11,6 +11,7 @@ provides the :class:`SyncQueryExecutor` facade for sync endpoints.
 
 from collections.abc import Callable
 from collections.abc import Mapping
+from functools import partial
 from types import MappingProxyType
 from typing import Annotated
 from typing import Any
@@ -37,6 +38,10 @@ from .router import QueryRouter
 class FastBFF:
     """Composition root for a fastbff application.
 
+    Relation batches run in sequence by default. Set ``parallel=True`` only
+    when all concurrently used dependencies support overlapping calls.
+    Explicit concurrent calls to ``fetch`` are controlled by their caller.
+
     Wiring is two-phase:
 
     1. Register handlers with ``@app.queries`` (or merge a :class:`QueryRouter`
@@ -54,7 +59,8 @@ class FastBFF:
     for both in ``fastapi_app.dependency_overrides``.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, parallel: bool = False) -> None:
+        self._parallel = parallel
         self._router = QueryRouter()
         self._query_annotations: dict[type, QueryAnnotation] = {}
         self._overrides: dict[Callable, Callable] = {}
@@ -241,7 +247,7 @@ class FastBFF:
             specs=specs,
             handler_index=handler_index,
             query_annotations_factory=lambda: query_annotations,
-            query_executor_factory=QueryExecutor.create,
+            query_executor_factory=partial(QueryExecutor.create, parallel=self._parallel),
         )
         self._provide_query_executor = provide
         self._finalized_for = key

@@ -44,7 +44,7 @@ class QueryExecutor:
     offloaded to an anyio worker thread (:meth:`_call`), so a request-scoped
     resource is touched off-loop only while the sync handler runs. When a
     query's result model declares :class:`~fastbff.resolve.Resolve` fields,
-    :meth:`fetch` runs the render pipeline (plan → concurrent fetch → merge).
+    :meth:`fetch` runs the render pipeline (plan → batch fetch → merge).
 
     The executor also carries the resolved dependency map for every registered
     handler / resolver. Dependencies are resolved once per request by FastAPI
@@ -58,6 +58,7 @@ class QueryExecutor:
     """
 
     def __init__(self) -> None:
+        self.parallel = False
         self._query_annotations: Mapping[type, QueryAnnotation] = {}
         self._cache = QueryCache()
         self._resolved_deps: dict[str, Any] = {}
@@ -70,6 +71,7 @@ class QueryExecutor:
         *,
         resolved_deps: dict[str, Any] | None = None,
         handler_index: dict[Callable, dict[str, Any]] | None = None,
+        parallel: bool = False,
     ) -> Self:
         """Build a populated executor.
 
@@ -78,6 +80,7 @@ class QueryExecutor:
         FastAPI-facing signature (see the class docstring).
         """
         executor = cls()
+        executor.parallel = parallel
         executor._query_annotations = query_annotations
         executor._resolved_deps = resolved_deps or {}
         executor._handler_index = handler_index or {}
