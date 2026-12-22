@@ -25,9 +25,8 @@ from fastbff.execution.executor import QueryExecutor
 from fastbff.execution.executor import SyncQueryExecutor
 
 
-def _bindings(func: Callable, parameters: list[Parameter]) -> dict[str, str | None]:
+def _bindings(func: Callable, parameters: list[Parameter], hints: dict[str, Any]) -> dict[str, str | None]:
     slots: dict[str, str | None] = {}
-    hints = callable_hints(func)
     for name, param in signature(func).parameters.items():
         annotation = hints.get(name, param.annotation)
         inner = annotation
@@ -58,13 +57,14 @@ def _bindings(func: Callable, parameters: list[Parameter]) -> dict[str, str | No
 def build_provide_query_executor(
     annotations: Mapping[type, QueryAnnotation],
     *,
+    hints_for: Callable[[Callable], dict[str, Any]] = callable_hints,
     parallel: bool = False,
     on_event: Observer | None = None,
 ) -> Callable[..., QueryExecutor]:
     """Compile the selected query graph and expose its dependencies to FastAPI."""
     parameters: list[Parameter] = []
     plan = compile_plan(
-        annotations, bindings_for=lambda f: _bindings(f, parameters), parallel=parallel, on_event=on_event
+        annotations, bindings_for=lambda f: _bindings(f, parameters, hints_for(f)), parallel=parallel, on_event=on_event
     )
 
     def provide_query_executor(**resolved: Any) -> QueryExecutor:

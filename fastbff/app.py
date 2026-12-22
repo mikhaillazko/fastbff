@@ -11,6 +11,7 @@ provides the :class:`SyncQueryExecutor` facade for sync endpoints.
 
 from collections.abc import Callable
 from collections.abc import Mapping
+from functools import cache
 from typing import Annotated
 from typing import Any
 from typing import get_origin
@@ -20,6 +21,7 @@ from weakref import WeakSet
 from fastbff.core.compiler import select_queries
 from fastbff.core.definitions import QueryAnnotation
 from fastbff.core.query import Query
+from fastbff.core.reflection import callable_hints
 from fastbff.core.registry import QueryDecorator
 from fastbff.core.registry import QueryRouter
 from fastbff.events import Observer
@@ -58,6 +60,9 @@ class FastBFF:
         self._on_event = on_event
         self._parallel = parallel
         self._router = QueryRouter()
+        # Evaluating postponed Annotated expressions creates new Depends
+        # objects. Keep the same declarations for every plan in this app.
+        self._dependency_hints = cache(callable_hints)
         self._overrides: dict[Callable, Callable] = {}
         self._generated_overrides: dict[Callable, Callable] = {}
         self._mounted_apps: WeakSet[Any] = WeakSet()
@@ -142,7 +147,9 @@ class FastBFF:
         # cannot change when unrelated handlers are added later.
         if roots not in self._scoped:
             selected = select_queries(self.query_annotations, roots)
-            provider = build_provide_query_executor(selected, parallel=self._parallel, on_event=self._on_event)
+            provider = build_provide_query_executor(
+                selected, hints_for=self._dependency_hints, parallel=self._parallel, on_event=self._on_event
+            )
             self._scoped[roots] = provider, build_sync_provider(provider)
         return self._scoped[roots]
 
@@ -173,7 +180,9 @@ class FastBFF:
         if self._provide_query_executor is not None and self._finalized_for == self._router.revision:
             return self._provide_query_executor
 
-        provide = build_provide_query_executor(self.query_annotations, parallel=self._parallel, on_event=self._on_event)
+        provide = build_provide_query_executor(
+            self.query_annotations, hints_for=self._dependency_hints, parallel=self._parallel, on_event=self._on_event
+        )
         self._provide_query_executor = provide
         self._finalized_for = self._router.revision
         generated: dict[Callable, Callable] = {

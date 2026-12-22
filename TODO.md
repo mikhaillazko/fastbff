@@ -27,7 +27,7 @@ records the reason, the behavior to expect and how it was checked. Follow
 - [x] A16 Organize internal modules and preserve public imports
 - [x] A17 Exercise large batches, deep graphs and cache properties
 - [x] A18a Preserve recursive fields on the oldest FastAPI combination
-- [ ] A18b Exercise new FastAPI dependency lifetimes and concurrency
+- [x] A18b Exercise new FastAPI dependency lifetimes and concurrency
 - [ ] A18 Verify FastAPI compatibility and expand CI coverage
 - [ ] A19 Update the public guide and verify distributions
 
@@ -253,6 +253,25 @@ members in model_fields. This lost a nested Resolve edge and missed a
 cycle. Fall back to get_type_hints only for unresolved members. The lower
 bound passed 173 tests with one unsupported yield-scope test skipped.
 Keep support for existing applications on that combination.
+
+### A18b · FastAPI 0.168.4 dependency behavior
+
+Verified the [current release notes](https://fastapi.tiangolo.com/release-notes/)
+and exercised the installed package through public APIs. Both directly
+declared providers and mount() initialize [lifespan dependencies](https://fastapi.tiangolo.com/advanced/lifespan/)
+once at startup and release them at shutdown. Install overrides before
+startup. A later bind takes effect at the next lifespan for those resources.
+Request executors and result caches remain separate. TestClient must run as
+a context manager.
+
+[Dependency concurrency limits](https://fastapi.tiangolo.com/advanced/advanced-dependencies/#limit-dependency-concurrency)
+are shared by reusing the same Depends marker within a worker loop. A
+yielding resource holds its slot through cleanup. Postponed annotations
+created a fresh limit for each compiled provider, so retain evaluated hints
+for the lifetime of one FastBFF instance. A limit controls dependency use
+across requests and cannot make a single session safe for parallel handlers.
+All 180 tests passed on 0.168.4 with httpx2. The original lock passed 174
+and skipped the six new checks for unavailable FastAPI features.
 
 ## Other backlog
 
