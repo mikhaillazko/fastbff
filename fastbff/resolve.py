@@ -199,38 +199,28 @@ def iter_resolves(model: type[BaseModel], _seen: set[type] | None = None) -> Ite
 
 
 def classify_render(target: Any) -> tuple[str, type[BaseModel]] | None:
-    """Decide whether *target* (``Query[T].T``) should go through :func:`render`.
-
-    * ``('list', Model)`` for ``list[Model]`` where Model needs rendering.
-    * ``('single', Model)`` for a bare ``Model`` that needs rendering.
-    * ``None`` for anything else (``dict[K, V]``, primitives, unions, models
-      without resolve fields).
-    """
-    if get_origin(target) is list:
+    """Identify top-level, list item or mapping value models requiring relations."""
+    target = _strip_optional(target)
+    kind = 'single'
+    if get_origin(target) in (list, dict):
+        kind = 'list' if get_origin(target) is list else 'mapping'
         args = get_args(target)
-        if args and model_has_resolve(args[0]):
-            return ('list', args[0])
-        return None
-    if model_has_resolve(target):
-        return ('single', target)
-    return None
+        if not args:
+            return None
+        target = _strip_optional(args[-1])
+    return (kind, target) if model_has_resolve(target) else None
 
 
 async def render(model: type[BaseModel], rows: Sequence[Any], executor: Any) -> list[Any]:
-    """Turn a page of raw *rows* into validated *model* instances (three phases)."""
+    """Merge mappings only. The output adapter validates the whole result once."""
     row_list = list(rows)
-    if not row_list:
-        return []
-    if isinstance(row_list[0], model):
-        # Handler built the models itself — nothing to resolve.
+    positions = [i for i, row in enumerate(row_list) if isinstance(row, Mapping)]
+    if not positions:
         return row_list
 
     resolve_fields = get_resolve_fields(model)
     nested_fields = get_nested_fields(model)
-    if not resolve_fields and not nested_fields:
-        return [model.model_validate(row) for row in row_list]
-
-    dict_rows = [dict(row) for row in row_list]
+    dict_rows = [dict(row_list[i]) for i in positions]
 
     all_fields = [*resolve_fields, *nested_fields]
 
@@ -248,7 +238,9 @@ async def render(model: type[BaseModel], rows: Sequence[Any], executor: Any) -> 
         for row, value in zip(dict_rows, column, strict=True):
             row[field.name] = value
 
-    return [model.model_validate(row) for row in dict_rows]
+    for i, row in zip(positions, dict_rows, strict=True):
+        row_list[i] = row
+    return row_list
 
 
 def _is_key_iterable(value: Any) -> bool:
@@ -311,8 +303,15 @@ async def _render_nested(field: NestedField, rows: list[dict[str, Any]], executo
 async def apply_render(result: Any, render_info: tuple[str, type[BaseModel]], executor: Any) -> Any:
     """Run :func:`render` for a ``classify_render`` outcome on a handler result."""
     kind, model_cls = render_info
+    if result is None:
+        return None
     if kind == 'list':
-        rows = result if isinstance(result, list) else list(result)
-        return await render(model_cls, rows, executor)
-    rendered = await render(model_cls, [result], executor)
-    return rendered[0]
+        if isinstance(result, (str, bytes, Mapping)) or not isinstance(result, Iterable):
+            return result  # Let the output adapter report a shape mismatch.
+        return await render(model_cls, list(result), executor)
+    if kind == 'mapping':
+        if not isinstance(result, Mapping):
+            return result
+        values = await render(model_cls, list(result.values()), executor)
+        return dict(zip(result, values, strict=True))
+    return (await render(model_cls, [result], executor))[0]

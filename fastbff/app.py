@@ -237,6 +237,8 @@ class FastBFF:
             return self._provide_query_executor
 
         self._validate_resolve_targets()
+        for annotation in self._query_annotations.values():
+            _ = annotation.output_adapter
 
         specs, handler_index = collect_dep_specs(
             handlers,

@@ -1,12 +1,20 @@
 import types as builtin_types
 from collections.abc import Callable
 from collections.abc import Iterable
+from collections.abc import Mapping
+from functools import cached_property
+from typing import Annotated
 from typing import Any
 from typing import TypeGuard
 from typing import Union
 from typing import get_args
 from typing import get_origin
 from typing import get_type_hints
+from typing import is_typeddict
+
+from pydantic import BaseModel
+from pydantic import PydanticSchemaGenerationError
+from pydantic import TypeAdapter
 
 from fastbff.exceptions import QueryRegistrationError
 
@@ -37,28 +45,30 @@ def extract_query_return_type(query_cls: type) -> Any | None:
     return getattr(query_cls, '__query_return_type__', None)
 
 
-def _is_row_shaped(t: Any) -> bool:
-    """Whether *t* is a 'rows' shape: ``list[Mapping]``, ``Mapping``, or close.
+def _without_metadata(t: Any) -> Any:
+    return get_args(t)[0] if get_origin(t) is Annotated else t
 
-    The render path lets a handler honestly declare ``-> list[dict[str, Any]]``
-    (or single ``Mapping``) and have the framework validate to ``Query[T].T``
-    at dispatch time. Anything else has to match ``Query[T].T`` exactly so
-    genuine model-mismatch bugs (handler returns ``Entity`` while query says
-    ``PlainResult``) still fail at registration.
-    """
-    import collections.abc as collections_abc
 
-    if t is dict or t is collections_abc.Mapping:
-        return True
-    origin = get_origin(t)
-    if origin is dict or origin is collections_abc.Mapping:
-        return True
-    if origin is list:
-        args = get_args(t)
-        if not args:
+def _can_supply_rows(actual: Any, expected: Any) -> bool:
+    """Allow raw mappings only at a matching DTO position."""
+    if actual != _strip_none(actual) and expected == _strip_none(expected):
+        return False
+    actual, expected = _strip_none(actual), _strip_none(expected)
+    if get_origin(expected) in (list, dict):
+        if get_origin(expected) != get_origin(actual):
             return False
-        return _is_row_shaped(args[0])
-    return isinstance(t, type) and issubclass(t, collections_abc.Mapping)
+        raw_args, output_args = get_args(actual), get_args(expected)
+        return bool(
+            raw_args
+            and output_args
+            and raw_args[:-1] == output_args[:-1]
+            and _can_supply_rows(raw_args[-1], output_args[-1])
+        )
+    return (
+        isinstance(expected, type)
+        and issubclass(expected, BaseModel)
+        and (is_typeddict(actual) or (get_origin(actual) or actual) in (dict, Mapping))
+    )
 
 
 def _find_ids_field(query_cls: type, key_type: Any) -> str | None:
@@ -137,7 +147,9 @@ class QueryAnnotation:
             )
 
         expected_return = extract_query_return_type(self.query_type)
-        if expected_return is not None and self.return_type != expected_return and not _is_row_shaped(self.return_type):
+        self.output_type = expected_return if expected_return is not None else self.return_type
+        target = _without_metadata(self.output_type)
+        if self.return_type != target and not _can_supply_rows(self.return_type, target):
             raise QueryRegistrationError(
                 f'@queries {original_func.__name__}: return type {self.return_type} '
                 f'does not match {self.query_type.__name__}[{expected_return}]',
@@ -170,22 +182,25 @@ class QueryAnnotation:
         # not be fully constructed when the decorator fires (forward refs).
         self._render_cache: tuple[Any, ...] = ()
 
+    @cached_property
+    def output_adapter(self) -> TypeAdapter[Any]:
+        try:
+            return TypeAdapter(self.output_type)
+        except PydanticSchemaGenerationError as exc:
+            raise QueryRegistrationError(f'Cannot validate the output of {self.query_type}: {exc}') from exc
+
     @property
     def render_target(self) -> tuple[str, Any] | None:
         """Whether handler results should go through :func:`fastbff.resolve.render`.
 
         Source of truth is ``Query[T].T`` — the *output* contract — so a handler
         can honestly declare ``-> list[dict[str, Any]]`` while the framework
-        validates to ``Model`` at the dispatch boundary. ``None`` for entity
-        queries, primitives, and models without ``Resolve`` fields. Cached.
+        validates to ``Model`` at the dispatch boundary. ``None`` for primitives, and models without ``Resolve`` fields. Cached.
         """
         if not self._render_cache:
             from fastbff.resolve import classify_render
 
-            target = extract_query_return_type(self.query_type) if self.query_type is not None else None
-            if target is None:
-                target = self.return_type
-            self._render_cache = (classify_render(target),)
+            self._render_cache = (classify_render(_without_metadata(self.output_type)),)
         return self._render_cache[0]
 
     def __repr__(self) -> str:

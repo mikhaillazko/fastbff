@@ -11,7 +11,7 @@ records the reason, the behavior to expect and how it was checked. Follow
 - [x] A1 Prevent synchronous worker pool starvation
 - [x] A2 Define resource ownership and make parallel resolution explicit
 - [x] A3 Preserve cache identity and add custom keys
-- [ ] A4 Validate every query output separately from relation resolution
+- [x] A4 Validate every query output separately from relation resolution
 - [ ] A5 Give SQLAlchemy callers truthful raw row types
 - [ ] A6 Keep entity keys consistent from planning through merge
 - [ ] A7 Isolate cancellations and detect recursive cache waits
@@ -83,6 +83,17 @@ queries it identifies the bucket and should omit ids. Include every relevant
 discriminator. Recursive or unsupported keys raise `CacheKeyError`.
 All 100 locked tests passed, including tenant isolation, serialization,
 nested type distinctions, custom identity, and overlapping entity ids.
+
+### A4 · Output contracts
+
+Every successful handler result goes through a reusable Pydantic
+`TypeAdapter` for the query output before it enters either cache. Relation
+merging prepares mappings and leaves existing DTOs alone. This supports
+plain, optional, list and keyed DTOs. Raw mapping annotations are allowed
+only where the declared output has a corresponding model. Failures retain
+Pydantic's field locations and can be retried. All 109 locked tests passed,
+including wrong cardinality, constrained scalar results, mixed pages,
+optional rows, and a failed multi-entity batch followed by a retry.
 
 ## Other backlog
 

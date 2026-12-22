@@ -12,6 +12,7 @@ from anyio.lowlevel import RunVar
 
 from fastbff.exceptions import QueryNotRegisteredError
 from fastbff.exceptions import ResolveRegistrationError
+from fastbff.resolve import apply_render
 
 from .query import Query
 from .query_annotation import QueryAnnotation
@@ -122,6 +123,12 @@ class QueryExecutor:
         query_param_name = annotation.query_param_name
         query_kwargs = {query_param_name: query_obj} if query_param_name is not None else {}
 
+        async def validated_call(kwargs: dict[str, Any]) -> Any:
+            result = await self._call(handler, **kwargs, **extra_kwargs)
+            if annotation.render_target is not None:
+                result = await apply_render(result, annotation.render_target, self)
+            return annotation.output_adapter.validate_python(result)
+
         if annotation.is_entity:
             ids_field = annotation.ids_field
             # Both guaranteed non-None by QueryAnnotation for entity queries.
@@ -132,27 +139,13 @@ class QueryExecutor:
             bucket_key = self._cache.query_key(query_obj, ids_field)
 
             async def entity_fetcher(missing: frozenset[Any]) -> dict[Any, Any]:
-                return await self._call(
-                    handler,
-                    **{param_name: query_obj.model_copy(update={ids_field: missing})},
-                    **extra_kwargs,
-                )
+                return await validated_call({param_name: query_obj.model_copy(update={ids_field: missing})})
 
             result = await self._cache.get_or_fetch_entities(bucket_key, ids, entity_fetcher)
             return result  # type: ignore[return-value]
 
         cache_key = self._cache.query_key(query_obj)
-        render_info = annotation.render_target
-
-        async def call_fetcher() -> Any:
-            result = await self._call(handler, **query_kwargs, **extra_kwargs)
-            if render_info is not None:
-                from fastbff.resolve import apply_render
-
-                return await apply_render(result, render_info, self)
-            return result
-
-        return await self._cache.get_or_call(cache_key, call_fetcher)
+        return await self._cache.get_or_call(cache_key, lambda: validated_call(query_kwargs))
 
     async def resolve_ids(self, resolve: Any, ids: frozenset[Any]) -> dict[Any, Any]:
         """Fetch the ``dict[key, value]`` backing a :class:`~fastbff.resolve.Resolve` field.
