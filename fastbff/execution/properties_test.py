@@ -34,28 +34,34 @@ filters = st.dictionaries(st.text(max_size=5), values, max_size=5)
 
 @given(filters, st.text(max_size=10))
 def test_cache_key_is_independent_of_mapping_order(entries, region):
+    # Arrange
     cache = QueryCache()
     original = _Request(filters=entries, region=region, extra_key=[True])
     equivalent = _Request(filters=dict(reversed(deepcopy(entries).items())), region=region, extra_key=[True])
 
+    # Act
     key = cache.query_key(original)
     equivalent_key = cache.query_key(equivalent)
 
+    # Assert
     assert key == equivalent_key
     assert hash(key) == hash(equivalent_key)
 
 
 @given(filters, st.text(max_size=10))
 def test_cache_key_retains_excluded_and_extra_fields(entries, region):
+    # Arrange
     cache = QueryCache()
     original = _Request(filters=entries, region=region, extra_key=[True])
     different_region = original.model_copy(update={'region': region + '!'})
     different_extra = original.model_copy(update={'extra_key': [1]})
 
+    # Act
     key = cache.query_key(original)
     region_key = cache.query_key(different_region)
     extra_key = cache.query_key(different_extra)
 
+    # Assert
     assert key != region_key
     assert key != extra_key
 
@@ -76,6 +82,7 @@ batches = st.lists(
 @settings(max_examples=75, deadline=None)
 @given(batches)
 async def test_overlapping_entity_batches_claim_each_tenant_key_once(requests):
+    # Arrange
     app = FastBFF()
     calls = []
 
@@ -93,10 +100,12 @@ async def test_overlapping_entity_batches_claim_each_tenant_key_once(requests):
     expected = [backend(tenant, ids) for tenant, ids in requests]
     expected_calls = Counter({(tenant, key): 1 for tenant, ids in requests for key in ids})
 
+    # Act
     parallel = await asyncio.gather(*(executor.fetch(q) for q in queries))
     # A second pass also exercises cached absences.
     cached = [await executor.fetch(q) for q in queries]
 
+    # Assert
     assert parallel == expected
     assert cached == expected
     assert all(call.ids for call in calls)

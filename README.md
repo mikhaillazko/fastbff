@@ -567,11 +567,14 @@ import asyncio
 
 from fastbff import QueryExecutorMock
 
+# Arrange
 mock = QueryExecutorMock(strict=True)
 mock.stub_query(FetchUsers, {10: User(id=10, name='test')})
 
+# Act
 result = asyncio.run(mock.fetch(FetchUsers(ids=frozenset({10}))))
 
+# Assert
 assert result[10].name == 'test'
 
 mock.reset_mock()
@@ -595,10 +598,16 @@ Exercise request dependencies through `TestClient` or an ASGI client.
 Omit the roots to inspect the full registry.
 
 ```python
+# Arrange
 plan = bff.explain(FetchTeams)
+
+# Act
 print(plan)
-assert plan.dependents_of(FetchUsers) == (FetchTeams,)
+dependents = plan.dependents_of(FetchUsers)
 metadata = plan.to_dict()  # JSON-compatible, with qualified type names
+
+# Assert
+assert dependents == (FetchTeams,)
 ```
 
 The immutable `QueryPlan` lists query handlers, directly injected parameter
@@ -644,21 +653,26 @@ Use `profile()` in a route or a test to check exactly which operations ran.
 Here is a test for the `Card` view above with a fresh request cache.
 
 ```python
+from fastbff import ExecutionProfile
 from fastbff import profile
 
 
-async def check_cards() -> None:
+async def check_cards() -> ExecutionProfile:
+    # Arrange
     ex = cards.provider()
 
+    # Act
     with profile() as trace:
         await cards.fetch(ex, ReadTeams())
         await cards.fetch(ex, ReadTeams())
 
+    # Assert
     assert trace.calls_for(ReadTeams) == 1
     assert trace.calls_for(Directory) == 1
     (batch,) = trace.queries_for(Card, 'owner')
     assert batch.requested == 2
     assert trace.queries_for(Card, 'reviewer') == (batch,)
+    return trace
 ```
 
 `trace.spans` lists completed operations in start order. A span contains

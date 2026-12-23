@@ -16,6 +16,7 @@ from fastbff import SyncQueryExecutor
 
 @pytest.mark.anyio
 async def test_sync_handler_can_run_while_endpoint_holds_last_token():
+    # Arrange
     app = FastBFF()
     api = FastAPI()
 
@@ -34,6 +35,8 @@ async def test_sync_handler_can_run_while_endpoint_holds_last_token():
     limiter = anyio.to_thread.current_default_thread_limiter()
     original = limiter.total_tokens
     transport = httpx.ASGITransport(app=api)
+
+    # Act
     async with httpx.AsyncClient(transport=transport, base_url='http://test') as client:
         limiter.total_tokens = 1
 
@@ -45,6 +48,7 @@ async def test_sync_handler_can_run_while_endpoint_holds_last_token():
             limiter.total_tokens = original
         response = await asyncio.wait_for(task, timeout=3)
 
+    # Assert
     assert done, 'Sync endpoint waited for its own worker token'
     assert response.status_code == 200
     assert response.json() == 42

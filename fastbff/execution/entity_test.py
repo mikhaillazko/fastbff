@@ -25,26 +25,37 @@ class _Users(EntityQuery[int, str]):
 
 
 def test_parameterless_entity_handler_is_rejected(app):
+    # Arrange
     async def handler() -> dict[int, str]:
         return {}
 
-    with pytest.raises(QueryRegistrationError, match='requires a query parameter'):
+    # Act
+    with pytest.raises(QueryRegistrationError) as exc_info:
         app.queries(_Users)(handler)
+
+    # Assert
+    exc_info.match('requires a query parameter')
 
 
 @pytest.mark.parametrize('bad_type', [int, str, set[str], tuple[int], dict[int, int]])
 def test_invalid_entity_ids_are_rejected(app, bad_type):
+    # Arrange
     class Bad(EntityQuery[int, str]):
         ids: bad_type
 
     def handler(q: Bad) -> dict[int, str]:
         return {}
 
-    with pytest.raises(QueryRegistrationError, match='ids field'):
+    # Act
+    with pytest.raises(QueryRegistrationError) as exc_info:
         app.queries(handler)
+
+    # Assert
+    exc_info.match('ids field')
 
 
 def test_unknown_ids_field_is_ambiguous(app):
+    # Arrange
     class Bad(EntityQuery[int, str]):
         users: set[int]
         groups: set[int]
@@ -52,11 +63,16 @@ def test_unknown_ids_field_is_ambiguous(app):
     def handler(q: Bad) -> dict[int, str]:
         return {}
 
-    with pytest.raises(QueryRegistrationError, match='unambiguous'):
+    # Act
+    with pytest.raises(QueryRegistrationError) as exc_info:
         app.queries(handler)
+
+    # Assert
+    exc_info.match('unambiguous')
 
 
 def test_direct_resolve_rejects_unsatisfied_required_fields(app):
+    # Arrange
     class Scoped(_Users):
         tenant: str
 
@@ -74,12 +90,17 @@ def test_direct_resolve_rejects_unsatisfied_required_fields(app):
     def get() -> dict:
         return {'name': 1}
 
-    with pytest.raises(ResolveRegistrationError, match='tenant'):
+    # Act
+    with pytest.raises(ResolveRegistrationError) as exc_info:
         app.finalize()
+
+    # Assert
+    exc_info.match('tenant')
 
 
 @pytest.mark.anyio
 async def test_key_coercion_matches_scalar_and_one_shot_collection_with_duplicates(app):
+    # Arrange
     class Customers(EntityQuery[int, str]):
         customers: list[int] = Field(alias='customerIds')
 
@@ -103,8 +124,10 @@ async def test_key_coercion_matches_scalar_and_one_shot_collection_with_duplicat
 
     executor = app.finalize()()
 
+    # Act
     result = await executor.fetch(Get())
 
+    # Assert
     assert result == Team(owner='7', names=['8', '7', '8'])
     assert all(isinstance(batch, list) for batch in seen)
     assert [set(batch) for batch in seen] == [{7, 8, 404}]
@@ -112,6 +135,7 @@ async def test_key_coercion_matches_scalar_and_one_shot_collection_with_duplicat
 
 @pytest.mark.anyio
 async def test_changed_entity_keys_do_not_silently_disappear(app):
+    # Arrange
     class Transform(_Users):
         @field_validator('ids')
         @classmethod
@@ -134,12 +158,17 @@ async def test_changed_entity_keys_do_not_silently_disappear(app):
 
     executor = app.finalize()()
 
-    with pytest.raises(ResolveError, match='changed the collected ids'):
+    # Act
+    with pytest.raises(ResolveError) as exc_info:
         await executor.fetch(Get())
+
+    # Assert
+    exc_info.match('changed the collected ids')
 
 
 @pytest.mark.anyio
 async def test_handler_can_fetch_disjoint_ids_in_same_bucket(app):
+    # Arrange
     @app.queries
     async def users(q: _Users, executor: QueryExecutor) -> dict[int, str]:
         if 1 in q.ids:
@@ -148,13 +177,16 @@ async def test_handler_can_fetch_disjoint_ids_in_same_bucket(app):
 
     executor = app.finalize()()
 
+    # Act
     result = await asyncio.wait_for(executor.fetch(_Users(ids={1})), timeout=3)
 
+    # Assert
     assert result == {1: 'two'}
 
 
 @pytest.mark.anyio
 async def test_recursive_overlapping_ids_fail_and_release_reservation(app):
+    # Arrange
     calls = 0
 
     @app.queries
@@ -167,10 +199,12 @@ async def test_recursive_overlapping_ids_fail_and_release_reservation(app):
 
     executor = app.finalize()()
 
+    # Act
     with pytest.raises(QueryCycleError):
         await asyncio.wait_for(executor.fetch(_Users(ids={1, 2})), timeout=3)
     retry = await executor.fetch(_Users(ids={2}))
 
+    # Assert
     assert retry == {2: '2'}
     assert calls == 2
 
@@ -181,6 +215,7 @@ class _ByCode(EntityQuery[int, str], frozen=True):
 
 @pytest.mark.anyio
 async def test_iterable_entity_inputs_can_be_reused_across_executors(app):
+    # Arrange
     calls = []
 
     @app.queries
@@ -193,15 +228,22 @@ async def test_iterable_entity_inputs_can_be_reused_across_executors(app):
     provider = app.executor_for(_ByCode)
     executor = provider()
 
+    # Act
     results = [await ex.fetch(query) for ex in (executor, executor, provider())]
 
+    # Assert
     assert codes == (1, 2, 1)
     assert results == [{1: '1', 2: '2'}] * 3
     assert calls == [{1, 2}, {1, 2}]
 
 
 def test_invalid_iterable_entity_input_fails_at_construction():
+    # Arrange
     codes = iter(['invalid'])
 
-    with pytest.raises(ValidationError):
+    # Act
+    with pytest.raises(ValidationError) as exc_info:
         _ByCode(codes=codes)
+
+    # Assert
+    assert exc_info.value.errors()[0]['loc'] == ('codes', 0)

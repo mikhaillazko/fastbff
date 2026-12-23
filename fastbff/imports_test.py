@@ -5,10 +5,12 @@ import subprocess
 import sys
 import textwrap
 
-import fastbff
-
 
 def test_public_types_are_the_same_in_existing_modules():
+    # Arrange
+    import fastbff
+
+    # Act
     from fastbff.query_executor import Query
     from fastbff.query_executor import QueryExecutor
     from fastbff.query_executor import QueryExecutorMock
@@ -18,6 +20,7 @@ def test_public_types_are_the_same_in_existing_modules():
     from fastbff.resolve import Resolve
     from fastbff.router import QueryRouter
 
+    # Assert
     assert Query is fastbff.Query
     assert EntityQuery is fastbff.EntityQuery
     assert QueryExecutor is fastbff.QueryExecutor
@@ -28,13 +31,18 @@ def test_public_types_are_the_same_in_existing_modules():
 
 
 def test_sqlalchemy_converter_is_reexported_from_the_existing_module():
+    # Arrange
     from fastbff.sqlalchemy import SqlalchemyConverter
+
+    # Act
     from fastbff.sqlalchemy.converter import SqlalchemyConverter as LegacyConverter
 
+    # Assert
     assert SqlalchemyConverter is LegacyConverter
 
 
 def test_standalone_execution_does_not_load_framework_adapters():
+    # Arrange
     # A fresh interpreter avoids relying on pytest module collection order.
     script = """
         import asyncio
@@ -58,9 +66,11 @@ def test_standalone_execution_does_not_load_framework_adapters():
     """
     command = [sys.executable, '-c', textwrap.dedent(script)]
 
+    # Act
     completed = subprocess.run(command, check=True, capture_output=True, text=True)
     result, modules = json.loads(completed.stdout)
 
+    # Assert
     assert result == 42
     assert 'fastapi' not in modules
     assert 'sqlalchemy' not in modules

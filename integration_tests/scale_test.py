@@ -29,6 +29,7 @@ class _Page(Query[list[_Team]]):
 
 @pytest.mark.anyio
 async def test_ten_thousand_rows_use_one_deduplicated_batch(app):
+    # Arrange
     rows = [{'members': [i % 250, 1, 1, 999]} for i in range(10_000)]
     calls = []
 
@@ -43,8 +44,10 @@ async def test_ten_thousand_rows_use_one_deduplicated_batch(app):
 
     executor = app.executor_for(_Page)()
 
+    # Act
     result = await executor.fetch(_Page())
 
+    # Assert
     assert calls == [frozenset(range(250)) | {999}]
     assert len(result) == len(rows)
     assert all(team.members == [str(i % 250), '1', '1'] for i, team in enumerate(result))
@@ -62,6 +65,7 @@ class _Tree(Query[_Node]):
 
 @pytest.mark.anyio
 async def test_deep_recursive_page_keeps_one_model_plan_and_reuses_entities(app):
+    # Arrange
     calls = []
 
     @app.queries
@@ -78,8 +82,10 @@ async def test_deep_recursive_page_keeps_one_model_plan_and_reuses_entities(app)
 
     executor = app.executor_for(_Tree)()
 
+    # Act
     node = await executor.fetch(_Tree())
 
+    # Assert
     assert len(app.query_annotations[_Tree].render_target.fields) == 1
     assert calls == [{0}, {1}, {2}, {3}]
     for index in range(80):
@@ -110,16 +116,20 @@ def many_handlers(app):
 
 
 def test_scoped_provider_exposes_only_selected_dependencies(app, many_handlers):
+    # Arrange
     queries, _ = many_handlers
 
+    # Act
     provider = app.executor_for(queries[249], queries[3])
     full_provider = app.finalize()
 
+    # Assert
     assert len(signature(provider).parameters) == 2
     assert len(signature(full_provider).parameters) == 250
 
 
 def test_only_selected_dependencies_run_among_hundreds_of_handlers(app, many_handlers):
+    # Arrange
     queries, calls = many_handlers
     provider = app.executor_for(queries[249], queries[3])
     app.finalize()
@@ -129,9 +139,11 @@ def test_only_selected_dependencies_run_among_hundreds_of_handlers(app, many_han
     async def endpoint(ex: Annotated[QueryExecutor, Depends(provider)]):
         return [await ex.fetch(queries[index]()) for index in (249, 3)]
 
+    # Act
     with TestClient(api) as client:
         response = client.get('/')
 
+    # Assert
     assert response.status_code == 200
     assert response.json() == [249, 3]
     assert calls == [3, 249]

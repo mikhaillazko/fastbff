@@ -55,11 +55,14 @@ def observed_route():
 
 
 def test_scoped_sync_route_reports_batches_hits_and_nested_queries(observed_route):
+    # Arrange
     api, events = observed_route
 
+    # Act
     with TestClient(api) as client:
         response = client.get('/')
 
+    # Assert
     assert response.status_code == 200
     assert response.json() == {'names': ['secret-12', 'secret-12', 'secret-13']}
     batch, relation, first, last = events
@@ -76,17 +79,23 @@ def test_scoped_sync_route_reports_batches_hits_and_nested_queries(observed_rout
 
 
 def test_observers_receive_frozen_query_events(observed_route):
+    # Arrange
     api, events = observed_route
     with TestClient(api) as client:
         client.get('/')
     last = events[-1]
 
+    # Act
     with pytest.raises(FrozenInstanceError):
         last.cache = 'miss'
+
+    # Assert
+    assert last.cache == 'hit'
 
 
 @pytest.mark.anyio
 async def test_concurrent_entity_counts_include_hits_and_negative_entries():
+    # Arrange
     events = []
     app = FastBFF(on_event=events.append)
     entered, release = asyncio.Event(), asyncio.Event()
@@ -103,6 +112,7 @@ async def test_concurrent_entity_counts_include_hits_and_negative_entries():
     owner = asyncio.create_task(ex.fetch(_Numbers(ids={2})))
     await entered.wait()
 
+    # Act
     both = asyncio.create_task(ex.fetch(_Numbers(ids={1, 2, 3})))
     shared = asyncio.create_task(ex.fetch(_Numbers(ids={2})))
     await asyncio.sleep(0)
@@ -111,6 +121,7 @@ async def test_concurrent_entity_counts_include_hits_and_negative_entries():
     await ex.fetch(_Numbers(ids={1, 2, 3}))
     await ex.fetch(_Numbers(ids=set()))
 
+    # Assert
     (partial,) = [e for e in events if e.cache == 'partial']
     assert (partial.requested, partial.missing, partial.shared) == (3, 1, 1)
     assert sorted(e.cache for e in events) == ['hit', 'hit', 'miss', 'miss', 'partial', 'shared']
@@ -119,6 +130,7 @@ async def test_concurrent_entity_counts_include_hits_and_negative_entries():
 
 @pytest.mark.anyio
 async def test_plain_shared_waiter_cancellation_is_reported_once(app):
+    # Arrange
     events = []
     entered, release = asyncio.Event(), asyncio.Event()
 
@@ -137,12 +149,14 @@ async def test_plain_shared_waiter_cancellation_is_reported_once(app):
     waiter = asyncio.create_task(executor.fetch(Number()))
     await asyncio.sleep(0)
 
+    # Act
     waiter.cancel()
     with pytest.raises(asyncio.CancelledError):
         await waiter
     release.set()
     result = await task
 
+    # Assert
     assert result == 2
     cancelled, ok = events
     assert (cancelled.cache, cancelled.status, cancelled.error_type) == ('shared', 'cancelled', asyncio.CancelledError)
@@ -151,6 +165,7 @@ async def test_plain_shared_waiter_cancellation_is_reported_once(app):
 
 @pytest.mark.anyio
 async def test_errors_have_field_and_query_notes_without_inputs():
+    # Arrange
     events = []
     app = FastBFF(on_event=events.append)
 
@@ -169,9 +184,12 @@ async def test_errors_have_field_and_query_notes_without_inputs():
 
     executor = app.finalize()()
 
-    with pytest.raises(LookupError, match='private') as caught:
+    # Act
+    with pytest.raises(LookupError) as caught:
         await executor.fetch(Get())
 
+    # Assert
+    caught.match('private')
     assert caught.value.__notes__ == ['While resolving Row.text.', 'While fetching Get.']
     assert len(events) == 2
     assert all(e.status == 'error' and e.error_type is LookupError for e in events)
@@ -197,17 +215,28 @@ def executor_with_broken_observer():
 
 @pytest.mark.anyio
 async def test_observer_failure_logged_without_affecting_result(executor_with_broken_observer, caplog):
-    result = await executor_with_broken_observer.fetch(_Numbers(ids={1}))
+    # Arrange
+    query = _Numbers(ids={1})
 
+    # Act
+    result = await executor_with_broken_observer.fetch(query)
+
+    # Assert
     assert result == {1: 'one'}
     assert caplog.messages.count('fastbff on_event observer failed (RuntimeError)') == 1
 
 
 @pytest.mark.anyio
 async def test_observer_failure_does_not_mask_or_log_handler_errors(executor_with_broken_observer, caplog):
-    with pytest.raises(ValueError, match='handler error'):
-        await executor_with_broken_observer.fetch(_Numbers(ids={2}))
+    # Arrange
+    query = _Numbers(ids={2})
 
+    # Act
+    with pytest.raises(ValueError) as exc_info:
+        await executor_with_broken_observer.fetch(query)
+
+    # Assert
+    exc_info.match('handler error')
     assert caplog.messages.count('fastbff on_event observer failed (RuntimeError)') == 1
     assert 'handler error' not in caplog.text
 
@@ -216,8 +245,13 @@ async def test_observer_failure_does_not_mask_or_log_handler_errors(executor_wit
     'register', [FastBFF, lambda **kwargs: QueryExecutor.create({}, **kwargs)], ids=['app', 'executor']
 )
 def test_reject_async_observers_immediately(register):
+    # Arrange
     async def observer(event):
         pass
 
-    with pytest.raises(TypeError, match='synchronous'):
+    # Act
+    with pytest.raises(TypeError) as exc_info:
         register(on_event=observer)
+
+    # Assert
+    exc_info.match('synchronous')

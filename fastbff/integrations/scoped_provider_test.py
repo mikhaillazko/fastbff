@@ -62,42 +62,54 @@ def regional_routes(app):
 
 @pytest.mark.parametrize('headers', [{}, {'x-region': 'a'}])
 def test_public_route_skips_unrelated_dependencies(regional_routes, headers):
+    # Arrange
     api, events = regional_routes
 
+    # Act
     with TestClient(api) as client:
         response = client.get('/', headers=headers)
 
+    # Assert
     assert response.status_code == 200
     assert response.json() == 42
     assert events == []
 
 
 def test_private_route_rejects_a_missing_region(regional_routes):
+    # Arrange
     api, events = regional_routes
 
+    # Act
     with TestClient(api) as client:
         response = client.get('/other')
 
+    # Assert
     assert response.status_code == 422
     assert events == []
 
 
 def test_private_route_receives_the_supplied_region(regional_routes):
+    # Arrange
     api, events = regional_routes
 
+    # Act
     with TestClient(api) as client:
         response = client.get('/other', headers={'x-region': 'b'})
 
+    # Assert
     assert response.status_code == 200
     assert response.json() == 'b'
     assert events == ['b']
 
 
 def test_openapi_only_documents_the_region_header_on_the_private_route(regional_routes):
+    # Arrange
     api, _ = regional_routes
 
+    # Act
     paths = api.openapi()['paths']
 
+    # Assert
     assert 'parameters' not in paths['/']['get']
     (param,) = paths['/other']['get']['parameters']
     assert (param['name'], param['in'], param['required']) == ('x-region', 'header', True)
@@ -127,27 +139,38 @@ def search_api(app):
 
 
 def test_scoped_dependencies_expose_body_and_security_in_openapi(search_api):
-    operation = search_api.openapi()['paths']['/search']['post']
+    # Arrange
+    path = '/search'
 
+    # Act
+    operation = search_api.openapi()['paths'][path]['post']
+
+    # Assert
     assert operation['requestBody']['required']
     assert operation['security'] == [{'OAuth2PasswordBearer': ['read']}]
 
 
 def test_search_requires_a_request_body(search_api):
+    # Arrange
     headers = {'Authorization': 'Bearer example'}
 
+    # Act
     with TestClient(search_api) as client:
         response = client.post('/search', headers=headers)
 
+    # Assert
     assert response.status_code == 422
 
 
 def test_search_receives_the_request_body(search_api):
+    # Arrange
     headers = {'Authorization': 'Bearer example'}
 
+    # Act
     with TestClient(search_api) as client:
         response = client.post('/search', headers=headers, json={'search': 'ok'})
 
+    # Assert
     assert response.status_code == 200
     assert response.json() == 'ok'
 
@@ -198,13 +221,19 @@ def nested_page(app):
 
 
 def test_scoped_provider_rejects_an_unregistered_nested_entity(app, nested_page):
+    # Arrange
     query, _, _ = nested_page
 
-    with pytest.raises(ResolveRegistrationError, match='People'):
+    # Act
+    with pytest.raises(ResolveRegistrationError) as exc_info:
         app.executor_for(query)
+
+    # Assert
+    exc_info.match('People')
 
 
 def test_scoped_provider_follows_nested_entity_and_resolver_edges(app, nested_page):
+    # Arrange
     query, people, labels = nested_page
     app.queries(people)
     app.queries(labels)
@@ -214,9 +243,11 @@ def test_scoped_provider_follows_nested_entity_and_resolver_edges(app, nested_pa
     async def index(ex: Annotated[QueryExecutor, Depends(app.executor_for(query))]):
         return await ex.fetch(query())
 
+    # Act
     with TestClient(api) as client:
         response = client.get('/')
 
+    # Assert
     assert response.status_code == 200
     assert [x['label']['name'] for x in response.json()['teams'][0]['owners']] == ['v1!', 'v2!', 'v1!']
 
@@ -237,51 +268,69 @@ def dynamic_app(app):
 
 
 def test_scoped_provider_is_stable_after_later_registrations(dynamic_app):
+    # Arrange
     app, original = dynamic_app
 
+    # Act
     provider = app.executor_for(_Public)
 
+    # Assert
     assert provider is original
 
 
 @pytest.mark.anyio
 async def test_dynamic_fetch_requires_explicit_root(dynamic_app):
+    # Arrange
     _, original = dynamic_app
     executor = original()
 
-    with pytest.raises(QueryNotRegisteredError, match='executor_for'):
+    # Act
+    with pytest.raises(QueryNotRegisteredError) as exc_info:
         await executor.fetch(_Public())
+
+    # Assert
+    exc_info.match('executor_for')
 
 
 def test_scoped_provider_ignores_root_order_and_duplicates(dynamic_app):
+    # Arrange
     app, _ = dynamic_app
     both = app.executor_for(_Private, _Public)
 
+    # Act
     reordered = app.executor_for(_Public, _Private, _Private)
 
+    # Assert
     assert reordered is both
 
 
 @pytest.mark.anyio
 async def test_dynamic_fetch_uses_the_explicit_root(dynamic_app):
+    # Arrange
     app, _ = dynamic_app
     executor = app.executor_for(_Private, _Public)()
 
+    # Act
     result = await executor.fetch(_Public())
 
+    # Assert
     assert result == 5
 
 
 def test_sync_provider_is_stable(dynamic_app):
+    # Arrange
     app, _ = dynamic_app
     original = app.sync_executor_for(_Public)
 
+    # Act
     provider = app.sync_executor_for(_Public)
 
+    # Assert
     assert provider is original
 
 
 def test_scoped_providers_share_fastapi_request_cache_and_honor_overrides(app):
+    # Arrange
     calls = []
     same_executor = []
     paired_results = []
@@ -308,12 +357,14 @@ def test_scoped_providers_share_fastapi_request_cache_and_honor_overrides(app):
     mock = QueryExecutorMock()
     mock.stub_query(_Public, 27)
 
+    # Act
     with TestClient(api) as client:
         first = client.get('/')
         second = client.get('/')
         api.dependency_overrides[provider] = lambda: mock
         overridden = client.get('/')
 
+    # Assert
     assert [first.json(), second.json(), overridden.json()] == [1, 2, 27]
     assert same_executor == [True, True, True]
     assert paired_results == [(1, 1), (2, 2), (27, 27)]
@@ -321,13 +372,27 @@ def test_scoped_providers_share_fastapi_request_cache_and_honor_overrides(app):
 
 
 def test_scoped_provider_requires_at_least_one_root(app):
-    with pytest.raises(QueryRegistrationError, match='at least one'):
-        app.executor_for()
+    # Arrange
+    roots = ()
+
+    # Act
+    with pytest.raises(QueryRegistrationError) as exc_info:
+        app.executor_for(*roots)
+
+    # Assert
+    exc_info.match('at least one')
 
 
 def test_sync_provider_rejects_unknown_roots(app):
-    with pytest.raises(QueryNotRegisteredError, match='_Private'):
-        app.sync_executor_for(_Private)
+    # Arrange
+    unknown_root = _Private
+
+    # Act
+    with pytest.raises(QueryNotRegisteredError) as exc_info:
+        app.sync_executor_for(unknown_root)
+
+    # Assert
+    exc_info.match(unknown_root.__name__)
 
 
 @pytest.fixture()
@@ -345,13 +410,23 @@ def app_with_incomplete_handler(app):
 
 @pytest.mark.anyio
 async def test_scoped_validation_skips_unselected_handlers(app_with_incomplete_handler):
+    # Arrange
     executor = app_with_incomplete_handler.executor_for(_Public)()
 
+    # Act
     result = await executor.fetch(_Public())
 
+    # Assert
     assert result == 1
 
 
 def test_scoped_validation_rejects_selected_incomplete_handler(app_with_incomplete_handler):
-    with pytest.raises(QueryRegistrationError, match='service'):
-        app_with_incomplete_handler.executor_for(_Private)
+    # Arrange
+    incomplete_root = _Private
+
+    # Act
+    with pytest.raises(QueryRegistrationError) as exc_info:
+        app_with_incomplete_handler.executor_for(incomplete_root)
+
+    # Assert
+    exc_info.match('service')

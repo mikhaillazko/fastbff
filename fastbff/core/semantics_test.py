@@ -46,6 +46,7 @@ def _register(app):
 @pytest.mark.parametrize('row_type', [_Good, _Untyped, dict])
 @pytest.mark.anyio
 async def test_compatible_rows_keep_existing_key_validation(app, row_type):
+    # Arrange
     _register(app)
 
     class Read(Query[list[_View]]):
@@ -57,13 +58,16 @@ async def test_compatible_rows_keep_existing_key_validation(app, row_type):
 
     executor = app.executor_for(Read)()
 
+    # Act
     result = await executor.fetch(Read())
 
+    # Assert
     assert [item.owner for item in result] == ['user 3', 'user 3', None]
 
 
 @pytest.mark.parametrize('operation', ['finalize', 'explain', 'executor_for'])
 def test_mismatched_alias_fails_without_executing_a_handler(app, operation):
+    # Arrange
     _register(app)
 
     class BadRead(Query[dict[str, _View]]):
@@ -79,15 +83,19 @@ def test_mismatched_alias_fails_without_executing_a_handler(app, operation):
         'executor_for': lambda: app.executor_for(BadRead),
     }[operation]
 
-    with pytest.raises(ResolveRegistrationError, match=r'_View.owner.*_Bad.owner_id.*TeamId.*_Users.*UserId'):
+    # Act
+    with pytest.raises(ResolveRegistrationError) as exc_info:
         build()
     users_plan = app.explain(_Users)
 
+    # Assert
+    exc_info.match(r'_View.owner.*_Bad.owner_id.*TeamId.*_Users.*UserId')
     assert users_plan.roots == (_Users,)
     assert app.dependency_overrides == {}
 
 
 def test_check_same_model_again_for_a_different_raw_shape(app):
+    # Arrange
     _register(app)
 
     class Raw(TypedDict):
@@ -105,8 +113,12 @@ def test_check_same_model_again_for_a_different_raw_shape(app):
     def read() -> Raw | None:
         raise AssertionError
 
-    with pytest.raises(ResolveRegistrationError, match='owner_id'):
+    # Act
+    with pytest.raises(ResolveRegistrationError) as exc_info:
         app.finalize()
+
+    # Assert
+    exc_info.match('owner_id')
 
 
 class _Tree(BaseModel):
@@ -121,6 +133,7 @@ class _Branch(TypedDict):
 
 @pytest.mark.anyio
 async def test_recursive_typed_rows_resolve_collection_items(app):
+    # Arrange
     _register(app)
 
     class TreeQuery(Query[_Tree]):
@@ -132,13 +145,16 @@ async def test_recursive_typed_rows_resolve_collection_items(app):
 
     executor = app.executor_for(TreeQuery)()
 
+    # Act
     root = await executor.fetch(TreeQuery())
 
+    # Assert
     assert root.members == ['user 1']
     assert root.children[0].members == ['user 2', 'user 1']
 
 
 def test_mismatched_collection_item_type_fails_at_finalize(app):
+    # Arrange
     _register(app)
 
     class Wrong(TypedDict):
@@ -151,5 +167,9 @@ def test_mismatched_collection_item_type_fails_at_finalize(app):
     def bad_tree() -> Wrong:
         raise AssertionError
 
-    with pytest.raises(ResolveRegistrationError, match=r'_Tree.members.*TeamId.*UserId'):
+    # Act
+    with pytest.raises(ResolveRegistrationError) as exc_info:
         app.finalize()
+
+    # Assert
+    exc_info.match(r'_Tree.members.*TeamId.*UserId')

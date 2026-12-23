@@ -31,31 +31,48 @@ def quickstart_client(quickstart):
 
 @pytest.mark.anyio
 async def test_readme_card_profile(quickstart):
-    # The documented test includes its own assertions about batching and cache hits.
+    # Arrange
     check_cards = quickstart['check_cards']
 
-    await check_cards()
+    # Act
+    trace = await check_cards()
+
+    # Assert
+    assert trace.spans[-1].events[0].cache == 'hit'
 
 
 @pytest.mark.parametrize('path', ['/teams', '/teams-sync', '/team-details'])
 def test_readme_quickstart(quickstart_client, path):
+    # Arrange
     expected = [{'id': i, 'owner': {'id': key, 'name': f'user-{key}'}} for i, key in enumerate((10, 20, 10), 1)]
 
+    # Act
     response = quickstart_client.get(path)
 
+    # Assert
     assert response.status_code == 200
     assert response.json() == expected
 
 
 def test_readme_card_roles(quickstart_client):
-    response = quickstart_client.get('/cards')
+    # Arrange
+    path = '/cards'
 
+    # Act
+    response = quickstart_client.get(path)
+
+    # Assert
     assert response.status_code == 200
     assert response.json() == [{'owner': {'id': 10, 'name': 'user-10'}, 'reviewer': {'id': 20, 'name': 'user-20'}}]
 
 
 def test_readme_team_summaries(quickstart_client):
-    response = quickstart_client.get('/team-summaries')
+    # Arrange
+    path = '/team-summaries'
 
+    # Act
+    response = quickstart_client.get(path)
+
+    # Assert
     assert response.status_code == 200
     assert response.json() == [{'id': 1}, {'id': 2}, {'id': 3}]

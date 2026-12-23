@@ -68,6 +68,8 @@ async def test_render_pep563_module_issues_one_bulk_call() -> None:
     both declared as string annotations; render must resolve them to collect
     ``{10, 20}`` and issue exactly one bulk call.
     """
+
+    # Arrange
     _db_calls.clear()
     app = FastBFF()
     app.include_router(_router)
@@ -81,8 +83,10 @@ async def test_render_pep563_module_issues_one_bulk_call() -> None:
 
     executor = app.finalize()()
 
+    # Act
     results = await executor.fetch(_FetchTeams())
 
+    # Assert
     assert _db_calls == [frozenset({10, 20})]
     assert [row.owner for row in results] == [
         _UserDTO(id=10, name='u10'),
@@ -119,11 +123,15 @@ def test_finalize_picks_up_pep563_depends_param() -> None:
     the module globals so the dep surfaces on ``provide_query_executor`` and is
     injected at dispatch.
     """
+
+    # Arrange
     app = FastBFF()
     app.queries(_FetchMarked)(_fetch_marked)
 
+    # Act
     provide_query_executor = app.finalize()
 
+    # Assert
     (dep_param,) = signature(provide_query_executor).parameters.values()
     depends = get_args(dep_param.annotation)[1]
     assert depends.dependency is _make_marker
@@ -131,12 +139,15 @@ def test_finalize_picks_up_pep563_depends_param() -> None:
 
 @pytest.mark.anyio
 async def test_fetch_injects_pep563_dependency() -> None:
+    # Arrange
     app = FastBFF()
     app.queries(_FetchMarked)(_fetch_marked)
     provide_query_executor = app.finalize()
     (dep_param,) = signature(provide_query_executor).parameters.values()
     executor = provide_query_executor(**{dep_param.name: _Marker(value='injected')})
 
+    # Act
     result = await executor.fetch(_FetchMarked())
 
+    # Assert
     assert result == 'injected'

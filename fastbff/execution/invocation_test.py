@@ -26,6 +26,7 @@ def _wrapped(handler):
 
 @pytest.mark.anyio
 async def test_sync_decorator_preserving_an_async_signature_runs_body_on_loop(app):
+    # Arrange
     loops = []
 
     @_wrapped
@@ -48,15 +49,18 @@ async def test_sync_decorator_preserving_an_async_signature_runs_body_on_loop(ap
     executor = app.finalize()()
     loop = asyncio.get_running_loop()
 
+    # Act
     first = await executor.fetch(Get())
     cached = await executor.fetch(Get())
 
+    # Assert
     assert first.number == cached.number == 2
     assert loops == [loop, loop]
 
 
 @pytest.mark.anyio
 async def test_cancellation_closes_an_unstarted_coroutine_returned_by_worker():
+    # Arrange
     started = threading.Event()
     release = threading.Event()
     calls = []
@@ -68,6 +72,7 @@ async def test_cancellation_closes_an_unstarted_coroutine_returned_by_worker():
         calls.append(asyncio.sleep(0))
         return calls[0]
 
+    # Act
     async with asyncio.timeout(3):
         task = asyncio.create_task(invoke(make_coroutine))
         while not started.is_set():
@@ -79,11 +84,13 @@ async def test_cancellation_closes_an_unstarted_coroutine_returned_by_worker():
         with pytest.raises(asyncio.CancelledError):
             await task
 
+    # Assert
     assert getcoroutinestate(calls[0]) == CORO_CLOSED
 
 
 @pytest.mark.anyio
 async def test_malformed_batch_fails_with_the_field_name(app):
+    # Arrange
     async def resolver(ids):
         return ['not keyed']
 
@@ -99,5 +106,9 @@ async def test_malformed_batch_fails_with_the_field_name(app):
 
     executor = app.finalize()()
 
-    with pytest.raises(ResolveError, match='names.*mapping'):
+    # Act
+    with pytest.raises(ResolveError) as exc_info:
         await executor.fetch(Get())
+
+    # Assert
+    exc_info.match('names.*mapping')

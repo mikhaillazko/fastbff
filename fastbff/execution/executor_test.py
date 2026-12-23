@@ -76,30 +76,36 @@ def _entity_spy() -> MagicMock:
 
 @pytest.mark.anyio
 async def test_fetch_call_level_caches(app, query_executor) -> None:
+    # Arrange
     spy = MagicMock(side_effect=lambda request: _PlainResult(value=request.key))
 
     @app.queries
     def fetch_plain(query: _FetchPlainQuery) -> _PlainResult:
         return spy(request=query)
 
+    # Act
     first = await query_executor.fetch(_FetchPlainQuery(key='a'))
     second = await query_executor.fetch(_FetchPlainQuery(key='a'))
 
+    # Assert
     assert first == second == _PlainResult(value='a')
     spy.assert_called_once()
 
 
 @pytest.mark.anyio
 async def test_fetch_different_query_fields_each_fetched(app, query_executor) -> None:
+    # Arrange
     spy = MagicMock(side_effect=lambda request: _PlainResult(value=request.key))
 
     @app.queries
     def fetch_plain(query: _FetchPlainQuery) -> _PlainResult:
         return spy(request=query)
 
+    # Act
     result_a = await query_executor.fetch(_FetchPlainQuery(key='a'))
     result_b = await query_executor.fetch(_FetchPlainQuery(key='b'))
 
+    # Assert
     assert result_a.value == 'a'
     assert result_b.value == 'b'
     assert spy.call_count == 2
@@ -109,6 +115,8 @@ async def test_fetch_different_query_fields_each_fetched(app, query_executor) ->
 async def test_concurrent_identical_fetch_dedups(app, query_executor) -> None:
     """Two concurrent fetches of the same key share one in-flight future — the
     handler runs once."""
+
+    # Arrange
     calls = 0
 
     @app.queries
@@ -118,11 +126,13 @@ async def test_concurrent_identical_fetch_dedups(app, query_executor) -> None:
         await asyncio.sleep(0.01)
         return _PlainResult(value=query.key)
 
+    # Act
     results = await asyncio.gather(
         query_executor.fetch(_FetchPlainQuery(key='a')),
         query_executor.fetch(_FetchPlainQuery(key='a')),
     )
 
+    # Assert
     assert results == [_PlainResult(value='a'), _PlainResult(value='a')]
     assert calls == 1
 
@@ -134,20 +144,24 @@ async def test_concurrent_identical_fetch_dedups(app, query_executor) -> None:
 
 @pytest.mark.anyio
 async def test_fetch_entity_first_call_fetches_all(app, query_executor) -> None:
+    # Arrange
     spy = _entity_spy()
 
     @app.queries
     def fetch_entities(query: _FetchEntitiesQuery) -> dict[int, _Entity]:
         return spy(ids=query.ids)
 
+    # Act
     result = await query_executor.fetch(_FetchEntitiesQuery(ids=frozenset({1, 2, 3})))
 
+    # Assert
     assert set(result.keys()) == {1, 2, 3}
     spy.assert_called_once()
 
 
 @pytest.mark.anyio
 async def test_fetch_entity_same_ids_not_refetched(app, query_executor) -> None:
+    # Arrange
     spy = _entity_spy()
 
     @app.queries
@@ -157,13 +171,16 @@ async def test_fetch_entity_same_ids_not_refetched(app, query_executor) -> None:
     await query_executor.fetch(_FetchEntitiesQuery(ids=frozenset({1, 2, 3})))
     spy.reset_mock()
 
+    # Act
     await query_executor.fetch(_FetchEntitiesQuery(ids=frozenset({1, 2, 3})))
 
+    # Assert
     spy.assert_not_called()
 
 
 @pytest.mark.anyio
 async def test_fetch_entity_overlapping_fetches_only_missing(app, query_executor) -> None:
+    # Arrange
     spy = _entity_spy()
 
     @app.queries
@@ -173,8 +190,10 @@ async def test_fetch_entity_overlapping_fetches_only_missing(app, query_executor
     await query_executor.fetch(_FetchEntitiesQuery(ids=frozenset({1, 2, 3})))
     spy.reset_mock()
 
+    # Act
     result = await query_executor.fetch(_FetchEntitiesQuery(ids=frozenset({2, 3, 4})))
 
+    # Assert
     assert set(result.keys()) == {2, 3, 4}
     spy.assert_called_once_with(ids=frozenset({4}))
 
@@ -183,15 +202,19 @@ async def test_fetch_entity_overlapping_fetches_only_missing(app, query_executor
 async def test_fetch_absent_ids_excluded_and_not_refetched(app, query_executor) -> None:
     """Backend returns only id 1; absent ids 2/3 are remembered, so an overlapping
     request only fetches the genuinely-new id."""
+
+    # Arrange
     spy = MagicMock(side_effect=lambda ids: {i: _Entity(value=f'e:{i}') for i in ids if i == 1})
 
     @app.queries
     def fetch_entities(query: _FetchEntitiesQuery) -> dict[int, _Entity]:
         return spy(ids=query.ids)
 
+    # Act
     first = await query_executor.fetch(_FetchEntitiesQuery(ids=frozenset({1, 2, 3})))
     second = await query_executor.fetch(_FetchEntitiesQuery(ids=frozenset({2, 3, 4})))
 
+    # Assert
     assert set(first.keys()) == {1}
     assert second == {}
     spy.assert_called_with(ids=frozenset({4}))
@@ -201,6 +224,8 @@ async def test_fetch_absent_ids_excluded_and_not_refetched(app, query_executor) 
 @pytest.mark.anyio
 async def test_fetch_absence_is_per_executor(app, query_executor) -> None:
     """Absence is cached per-request; a fresh executor re-fetches."""
+
+    # Arrange
     call_args: list[frozenset[int]] = []
 
     @app.queries
@@ -211,8 +236,10 @@ async def test_fetch_absence_is_per_executor(app, query_executor) -> None:
     await query_executor.fetch(_FetchEntitiesQuery(ids=frozenset({1})))
     fresh = QueryExecutor.create(query_annotations=app.query_annotations)
 
+    # Act
     await fresh.fetch(_FetchEntitiesQuery(ids=frozenset({1})))
 
+    # Assert
     assert len(call_args) == 2
 
 
@@ -220,6 +247,8 @@ async def test_fetch_absence_is_per_executor(app, query_executor) -> None:
 async def test_fetch_entity_discriminating_field_does_not_share_bucket(app, query_executor) -> None:
     """An entity query with a field beyond its ids (``tenant_id``) must not
     cross-serve cached entries between different values of that field."""
+
+    # Arrange
     seen: list[tuple[int, frozenset[int]]] = []
 
     @app.queries
@@ -227,9 +256,11 @@ async def test_fetch_entity_discriminating_field_does_not_share_bucket(app, quer
         seen.append((query.tenant_id, query.ids))
         return {i: _Entity(value=f't{query.tenant_id}:{i}') for i in query.ids}
 
+    # Act
     tenant_1 = await query_executor.fetch(_FetchTenantEntitiesQuery(ids=frozenset({1, 2}), tenant_id=1))
     tenant_2 = await query_executor.fetch(_FetchTenantEntitiesQuery(ids=frozenset({1, 2}), tenant_id=2))
 
+    # Assert
     assert tenant_1 == {1: _Entity(value='t1:1'), 2: _Entity(value='t1:2')}
     assert tenant_2 == {1: _Entity(value='t2:1'), 2: _Entity(value='t2:2')}
     assert seen == [(1, frozenset({1, 2})), (2, frozenset({1, 2}))]
@@ -237,6 +268,7 @@ async def test_fetch_entity_discriminating_field_does_not_share_bucket(app, quer
 
 @pytest.mark.anyio
 async def test_fetch_entity_same_discriminating_field_shares_bucket(app, query_executor) -> None:
+    # Arrange
     spy = MagicMock(side_effect=lambda tenant_id, ids: {i: _Entity(value=f't{tenant_id}:{i}') for i in ids})
 
     @app.queries
@@ -246,8 +278,10 @@ async def test_fetch_entity_same_discriminating_field_shares_bucket(app, query_e
     await query_executor.fetch(_FetchTenantEntitiesQuery(ids=frozenset({1, 2, 3}), tenant_id=1))
     spy.reset_mock()
 
+    # Act
     result = await query_executor.fetch(_FetchTenantEntitiesQuery(ids=frozenset({2, 3, 4}), tenant_id=1))
 
+    # Assert
     assert set(result.keys()) == {2, 3, 4}
     spy.assert_called_once_with(tenant_id=1, ids=frozenset({4}))
 
@@ -257,6 +291,7 @@ async def test_plain_dict_query_is_not_entity_cached(app, query_executor) -> Non
     """A plain ``Query[dict[K, V]]`` (not an EntityQuery) gets call-level caching
     only — no per-id sharing, even with an iterable field."""
 
+    # Arrange
     class _PlainDictQuery(Query[dict[int, _Entity]]):
         ids: frozenset[int]
 
@@ -268,10 +303,12 @@ async def test_plain_dict_query_is_not_entity_cached(app, query_executor) -> Non
 
     await query_executor.fetch(_PlainDictQuery(ids=frozenset({1, 2, 3})))
 
+    # Act
     # A subset would be served from the entity cache if this were an
     # EntityQuery; a plain query re-fetches (different call key).
     await query_executor.fetch(_PlainDictQuery(ids=frozenset({1, 2})))
 
+    # Assert
     assert spy.call_count == 2
 
 
@@ -284,6 +321,8 @@ async def test_plain_dict_query_is_not_entity_cached(app, query_executor) -> Non
 async def test_render_resolve_query_form_one_bulk_fetch(app) -> None:
     """``Resolve(FetchUsers)`` collects owner ids across the page and issues one
     bulk entity fetch; overlapping ids collapse."""
+
+    # Arrange
     db_calls: list[frozenset[int]] = []
 
     @app.queries
@@ -304,8 +343,10 @@ async def test_render_resolve_query_form_one_bulk_fetch(app) -> None:
 
     executor = app.finalize()()
 
+    # Act
     results = await executor.fetch(_FetchTeams())
 
+    # Assert
     assert db_calls == [frozenset({10, 20})]
     assert [row.owner.id for row in results] == [10, 20, 10]
 
@@ -315,6 +356,7 @@ async def test_render_resolver_form(app) -> None:
     """``Resolve(resolver=fn)`` invokes the resolver with the collected ids plus
     the executor injected by type."""
 
+    # Arrange
     @app.queries
     async def fetch_users(query: _FetchUsers) -> dict[int, _UserDTO]:
         return {i: _UserDTO(id=i, name=f'u{i}') for i in query.ids}
@@ -332,8 +374,10 @@ async def test_render_resolver_form(app) -> None:
 
     executor = app.finalize()()
 
+    # Act
     results = await executor.fetch(_FetchTeams())
 
+    # Assert
     assert [row.lead.id for row in results] == [10, 20]
 
 
@@ -341,6 +385,7 @@ async def test_render_resolver_form(app) -> None:
 async def test_render_absent_resolve_becomes_none(app) -> None:
     """An id with no backing entity resolves to None (field is optional)."""
 
+    # Arrange
     @app.queries
     async def fetch_users(query: _FetchUsers) -> dict[int, _UserDTO]:
         return {i: _UserDTO(id=i, name=f'u{i}') for i in query.ids if i != 99}
@@ -358,8 +403,10 @@ async def test_render_absent_resolve_becomes_none(app) -> None:
 
     executor = app.finalize()()
 
+    # Act
     results = await executor.fetch(_FetchTeams())
 
+    # Assert
     assert results[0].owner == _UserDTO(id=10, name='u10')
     assert results[1].owner is None
 
@@ -368,6 +415,8 @@ async def test_render_absent_resolve_becomes_none(app) -> None:
 async def test_render_reuses_entity_cache_for_direct_fetch(app) -> None:
     """Ids fetched during render populate the entity cache, so a later direct
     fetch of an already-seen id issues no new backend call."""
+
+    # Arrange
     db_calls: list[frozenset[int]] = []
 
     @app.queries
@@ -389,8 +438,10 @@ async def test_render_reuses_entity_cache_for_direct_fetch(app) -> None:
     executor = app.finalize()()
     await executor.fetch(_FetchTeams())
 
+    # Act
     users = await executor.fetch(_FetchUsers(ids=frozenset({10})))
 
+    # Assert
     assert users[10] == _UserDTO(id=10, name='u10')
     assert db_calls == [frozenset({10})]  # id 10 fetched once, reused
 
@@ -399,6 +450,8 @@ async def test_render_reuses_entity_cache_for_direct_fetch(app) -> None:
 async def test_render_collection_resolve_field(app) -> None:
     """A collection resolve field (``list[UserDTO]``) resolves each id in the raw
     list; the whole page's ids collapse into one bulk fetch."""
+
+    # Arrange
     db_calls: list[frozenset[int]] = []
 
     @app.queries
@@ -419,8 +472,10 @@ async def test_render_collection_resolve_field(app) -> None:
 
     executor = app.finalize()()
 
+    # Act
     results = await executor.fetch(_FetchTeams())
 
+    # Assert
     assert db_calls == [frozenset({10, 20, 30})]
     assert [[member.id for member in row.members] for row in results] == [[10, 20], [20, 30]]
 
@@ -429,6 +484,8 @@ async def test_render_collection_resolve_field(app) -> None:
 async def test_render_nested_model_field(app) -> None:
     """A field typed as another resolve-bearing model resolves depth-first, with the
     nested model's ids batched across the whole page (one bulk fetch)."""
+
+    # Arrange
     db_calls: list[frozenset[int]] = []
 
     @app.queries
@@ -457,8 +514,10 @@ async def test_render_nested_model_field(app) -> None:
 
     executor = app.finalize()()
 
+    # Act
     results = await executor.fetch(_FetchTeams())
 
+    # Assert
     # Nested user ids across the page collapse into a single bulk fetch.
     assert db_calls == [frozenset({10, 20})]
     assert [row.lead.user.id for row in results] == [10, 20, 10]
@@ -476,6 +535,7 @@ async def test_async_composition_does_not_exhaust_pool(app, monkeypatch) -> None
     composition never grabs a worker thread per level and deadlocks a small pool.
     """
 
+    # Arrange
     class _Leaf(Query[_PlainResult]):
         n: int
 
@@ -498,9 +558,11 @@ async def test_async_composition_does_not_exhaust_pool(app, monkeypatch) -> None
     executor = app.finalize()()
     monkeypatch.setattr(anyio.to_thread.current_default_thread_limiter(), 'total_tokens', 1)
 
+    # Act
     with anyio.fail_after(5):
         result = await executor.fetch(_Chain(depth=8))
 
+    # Assert
     assert result == _PlainResult(value='leaf:0')
 
 
@@ -509,6 +571,7 @@ async def test_concurrent_fetch_is_cache_safe(app, query_executor) -> None:
     """``asyncio.gather`` over independent queries shares one cache — results
     stay correct."""
 
+    # Arrange
     class _FetchA(Query[_PlainResult]):
         key: str
 
@@ -525,12 +588,14 @@ async def test_concurrent_fetch_is_cache_safe(app, query_executor) -> None:
         await asyncio.sleep(0)
         return _PlainResult(value=f'b:{query.key}')
 
+    # Act
     results = await asyncio.gather(
         query_executor.fetch(_FetchA(key='a')),
         query_executor.fetch(_FetchB(key='b')),
         query_executor.fetch(_FetchA(key='a')),
     )
 
+    # Assert
     assert results == [
         _PlainResult(value='a:a'),
         _PlainResult(value='b:b'),
@@ -548,6 +613,7 @@ async def test_sync_query_executor_bridges_async_handler(app) -> None:
     """``SyncQueryExecutor.fetch`` (called from a worker thread, as a sync endpoint
     would) bridges onto the loop and reaches an async handler."""
 
+    # Arrange
     @app.queries
     async def fetch_plain(query: _FetchPlainQuery) -> _PlainResult:
         return _PlainResult(value=query.key)
@@ -555,8 +621,10 @@ async def test_sync_query_executor_bridges_async_handler(app) -> None:
     inner = QueryExecutor.create(query_annotations=app.query_annotations)
     sync_executor = SyncQueryExecutor.create(inner)
 
+    # Act
     result = await anyio.to_thread.run_sync(sync_executor.fetch, _FetchPlainQuery(key='a'))
 
+    # Assert
     assert result == _PlainResult(value='a')
 
 
@@ -571,24 +639,36 @@ def test_executors_have_empty_signature(executor_type) -> None:
     so FastAPI introspects each class's signature at startup. A parameterless
     ``__init__`` keeps it empty — no params leak in as request fields; the
     mount-time override supplies the real instance."""
-    parameters = signature(executor_type).parameters
 
+    # Arrange
+    dependency = Depends(executor_type)
+
+    # Act
+    parameters = signature(dependency.dependency).parameters
+
+    # Assert
     assert list(parameters) == []
 
 
 @pytest.mark.anyio
 async def test_fetch_unregistered_query_raises(query_executor) -> None:
+    # Arrange
     class _Unregistered(Query[_PlainResult]):
         key: str
 
     query = _Unregistered(key='a')
 
-    with pytest.raises(QueryNotRegisteredError):
+    # Act
+    with pytest.raises(QueryNotRegisteredError) as exc_info:
         await query_executor.fetch(query)
+
+    # Assert
+    assert _Unregistered.__name__ in str(exc_info.value)
 
 
 @pytest.mark.anyio
 async def test_repeated_cancellation_joins_a_running_worker(app):
+    # Arrange
     import threading
 
     started = threading.Event()
@@ -605,6 +685,8 @@ async def test_repeated_cancellation_joins_a_running_worker(app):
         return _PlainResult(value=q.key)
 
     executor = app.finalize()()
+
+    # Act
     work = asyncio.create_task(executor.fetch(_FetchPlainQuery(key='test')))
     async with asyncio.timeout(3):
         while not started.is_set():
@@ -618,5 +700,6 @@ async def test_repeated_cancellation_joins_a_running_worker(app):
         with pytest.raises(asyncio.CancelledError):
             await work
 
+    # Assert
     assert done_before_release == [False, False]
     assert finished.is_set()

@@ -58,84 +58,118 @@ def converter(request: pytest.FixtureRequest) -> Iterator[SqlalchemyConverter]:
 
 
 def test_execute_all_returns_rows_keyed_by_field_name(converter: SqlalchemyConverter) -> None:
+    # Arrange
     statement = select(_ItemRow.id, _ItemRow.label)
 
+    # Act
     rows = converter.execute_all(statement)
 
+    # Assert
     assert rows == [{'id': 1, 'label': 'a'}, {'id': 2, 'label': 'b'}]
 
 
 @pytest.mark.parametrize(('item_id', 'expected'), [(1, {'id': 1, 'label': 'a'}), (999, None)])
 def test_execute_one_returns_first_row_or_none(converter: SqlalchemyConverter, item_id, expected) -> None:
+    # Arrange
     statement = select(_ItemRow.id, _ItemRow.label).where(_ItemRow.id == item_id)
 
+    # Act
     row = converter.execute_one(statement)
 
+    # Assert
     assert row == expected
 
 
 def test_label_renames_column_to_match_field_name(converter: SqlalchemyConverter) -> None:
+    # Arrange
     statement = select(_ItemRow.id, _ItemRow.label.label('renamed'))
 
+    # Act
     rows = converter.execute_all(statement)
 
+    # Assert
     assert rows == [{'id': 1, 'renamed': 'a'}, {'id': 2, 'renamed': 'b'}]
 
 
 def test_execute_all_validates_typed_mappings(converter: SqlalchemyConverter):
+    # Arrange
     statement = select(_ItemRow.id, _ItemRow.label)
 
+    # Act
     rows = converter.execute_all(statement, row_type=_RawItem)
 
+    # Assert
     assert rows == [{'id': 1, 'label': 'a'}, {'id': 2, 'label': 'b'}]
 
 
 def test_execute_one_converts_the_first_row_to_a_model(converter: SqlalchemyConverter):
+    # Arrange
     statement = select(_ItemRow.id, _ItemRow.label)
 
+    # Act
     row = converter.execute_one(statement, row_type=_ItemDTO)
 
+    # Assert
     assert row == _ItemDTO(id=1, label='a')
 
 
 def test_typed_execute_one_returns_none_for_an_empty_result(converter: SqlalchemyConverter):
+    # Arrange
     statement = select(_ItemRow.id, _ItemRow.label).where(_ItemRow.id == 0)
 
+    # Act
     row = converter.execute_one(statement, row_type=_RawItem)
 
+    # Assert
     assert row is None
 
 
 def test_typed_execute_all_rejects_missing_columns(converter: SqlalchemyConverter):
+    # Arrange
     statement = select(_ItemRow.id)
 
-    with pytest.raises(ValidationError, match='label'):
+    # Act
+    with pytest.raises(ValidationError) as exc_info:
         converter.execute_all(statement, row_type=_RawItem)
+
+    # Assert
+    exc_info.match('label')
 
 
 def test_legacy_execute_all_returns_dictionaries_with_a_warning(converter: SqlalchemyConverter):
+    # Arrange
     statement = select(_ItemRow.id, _ItemRow.label)
 
+    # Act
     with pytest.warns(DeprecationWarning, match='return_type'):
         rows = converter.execute_all(statement, list[_ItemDTO])
 
+    # Assert
     assert rows[0] == {'id': 1, 'label': 'a'}
 
 
 def test_legacy_execute_one_returns_a_dictionary_with_a_warning(converter: SqlalchemyConverter):
+    # Arrange
     statement = select(_ItemRow.id, _ItemRow.label)
 
+    # Act
     with pytest.warns(DeprecationWarning, match='return_type'):
         row = converter.execute_one(statement, return_type=_ItemDTO)
 
+    # Assert
     assert row == {'id': 1, 'label': 'a'}
 
 
 def test_row_type_cannot_be_combined_with_legacy_output_type(converter: SqlalchemyConverter):
+    # Arrange
     statement = select(_ItemRow.id, _ItemRow.label)
 
-    with pytest.raises(TypeError, match='only row_type'):
+    # Act
+    with pytest.raises(TypeError) as exc_info:
         converter.execute_one(statement, _ItemDTO, row_type=_ItemDTO)
+
+    # Assert
+    exc_info.match('only row_type')
 
 
 @pytest.fixture()
@@ -144,35 +178,44 @@ def scoped_items():
 
 
 def test_page_null_filter_preserves_a_scoped_subquery(converter, scoped_items):
+    # Arrange
     selection = SourceSelection(('id',))
     columns = ('id', 'label', 'optional')
 
+    # Act
     statement = select_page(scoped_items, selection, columns=columns, filters={'optional': None})
     rows = converter.execute_all(statement)
 
+    # Assert
     assert rows == [{'id': 2}]
 
 
 def test_page_equality_uses_bound_values(converter, scoped_items):
+    # Arrange
     selection = SourceSelection(('id',))
     columns = ('id', 'label', 'optional')
     text = "a' OR 1 = 1"
 
+    # Act
     statement = select_page(scoped_items, selection, columns=columns, filters={'label': text})
     rows = converter.execute_all(statement)
 
+    # Assert
     assert text not in str(statement)
     assert text in statement.compile().params.values()
     assert rows == []
 
 
 def test_page_zero_limit_returns_no_rows(converter, scoped_items):
+    # Arrange
     selection = SourceSelection(('id',))
     columns = ('id', 'label', 'optional')
 
+    # Act
     statement = select_page(scoped_items, selection, columns=columns, order_by=('id',), limit=0)
     rows = converter.execute_all(statement)
 
+    # Assert
     assert rows == []
 
 
@@ -197,25 +240,40 @@ def test_page_zero_limit_returns_no_rows(converter, scoped_items):
     ],
 )
 def test_page_rejects_invalid_or_post_resolution_operations_before_sql(options, error):
+    # Arrange
     # A raw key can have the same name as a resolved field. Its order may
     # differ from the final values, so ordering by that name is ambiguous.
     selection = SourceSelection(('id', 'label'), frozenset({'label'}))
     arguments = {'columns': ('id', 'label')} | options
 
-    with pytest.raises(SourceSelectionError, match=error):
+    # Act
+    with pytest.raises(SourceSelectionError) as exc_info:
         select_page(_ItemRow.__table__, selection, **arguments)
+
+    # Assert
+    exc_info.match(error)
 
 
 def test_page_needs_an_explicit_from_clause():
+    # Arrange
     source = select(_ItemRow.id)
     selection = SourceSelection()
 
-    with pytest.raises(SourceSelectionError, match='subquery'):
+    # Act
+    with pytest.raises(SourceSelectionError) as exc_info:
         select_page(source, selection, columns=('id',))
+
+    # Assert
+    exc_info.match('subquery')
 
 
 def test_page_needs_at_least_one_column():
+    # Arrange
     selection = SourceSelection(())
 
-    with pytest.raises(SourceSelectionError, match='at least one'):
+    # Act
+    with pytest.raises(SourceSelectionError) as exc_info:
         select_page(_ItemRow.__table__, selection, columns=('id',))
+
+    # Assert
+    exc_info.match('at least one')

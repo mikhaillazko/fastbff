@@ -25,6 +25,7 @@ class _Users(EntityQuery[int, _User]):
 
 @pytest.mark.anyio
 async def test_plain_mapping_becomes_a_dto(app):
+    # Arrange
     class _Get(Query[_User]):
         pass
 
@@ -34,14 +35,17 @@ async def test_plain_mapping_becomes_a_dto(app):
 
     executor = app.finalize()()
 
+    # Act
     user = await executor.fetch(_Get())
 
+    # Assert
     assert user == _User(id=5)
 
 
 @pytest.mark.parametrize(('empty', 'expected'), [(False, [_User(id=1)]), (True, None)])
 @pytest.mark.anyio
 async def test_optional_list_converts_typed_rows(app, empty, expected):
+    # Arrange
     class _Raw(TypedDict):
         id: str
 
@@ -54,8 +58,10 @@ async def test_optional_list_converts_typed_rows(app, empty, expected):
 
     executor = app.finalize()()
 
+    # Act
     result = await executor.fetch(_Page(empty=empty))
 
+    # Assert
     assert result == expected
 
 
@@ -64,18 +70,24 @@ async def test_optional_list_converts_typed_rows(app, empty, expected):
     [(int, dict), (_User, list[dict]), (list[_User], dict), (list[int], list[dict]), (_User, dict | None)],
 )
 def test_bad_row_shape_fails_at_registration(app, target, actual):
+    # Arrange
     class Get(Query[target]):
         pass
 
     def get() -> actual:
         raise AssertionError
 
-    with pytest.raises(QueryRegistrationError, match='does not match'):
+    # Act
+    with pytest.raises(QueryRegistrationError) as exc_info:
         app.queries(Get)(get)
+
+    # Assert
+    exc_info.match('does not match')
 
 
 @pytest.mark.anyio
 async def test_output_constraints_are_validated_before_caching(app):
+    # Arrange
     class Number(Query[Annotated[int, Field(gt=0)]]):
         pass
 
@@ -87,16 +99,19 @@ async def test_output_constraints_are_validated_before_caching(app):
 
     executor = app.finalize()()
 
+    # Act
     with pytest.raises(ValidationError):
         await executor.fetch(Number())
     retry = await executor.fetch(Number())
     cached = await executor.fetch(Number())
 
+    # Assert
     assert retry == cached == 5
 
 
 @pytest.mark.anyio
 async def test_entity_validation_is_atomic(app):
+    # Arrange
     calls = []
 
     @app.queries
@@ -107,10 +122,12 @@ async def test_entity_validation_is_atomic(app):
     executor = app.finalize()()
     query = _Users(ids={1, 2})
 
+    # Act
     with pytest.raises(ValidationError):
         await executor.fetch(query)
     retry = await executor.fetch(query)
 
+    # Assert
     assert retry == {1: _User(id=1), 2: _User(id=2)}
     assert calls == [{1, 2}, {1, 2}]
 
@@ -131,6 +148,7 @@ def app_with_users(app):
 
 @pytest.mark.anyio
 async def test_resolve_mixed_models_nulls_and_raw_rows(app_with_users):
+    # Arrange
     class _Page(Query[list[_Team | None]]):
         pass
 
@@ -140,14 +158,17 @@ async def test_resolve_mixed_models_nulls_and_raw_rows(app_with_users):
 
     executor = app_with_users.finalize()()
 
+    # Act
     result = await executor.fetch(_Page())
 
+    # Assert
     assert result == [_Team(owner=_User(id=1)), None, _Team(owner=_User(id=2))]
 
 
 @pytest.mark.parametrize(('found', 'expected'), [(True, _Team(owner=_User(id=3))), (False, None)])
 @pytest.mark.anyio
 async def test_resolve_optional_row(app_with_users, found, expected):
+    # Arrange
     class _One(Query[_Team | None]):
         found: bool
 
@@ -157,13 +178,16 @@ async def test_resolve_optional_row(app_with_users, found, expected):
 
     executor = app_with_users.finalize()()
 
+    # Act
     result = await executor.fetch(_One(found=found))
 
+    # Assert
     assert result == expected
 
 
 @pytest.mark.anyio
 async def test_resolve_entity_mapping_values(app_with_users):
+    # Arrange
     class _Lookup(EntityQuery[int, _Team]):
         ids: frozenset[int]
 
@@ -173,13 +197,16 @@ async def test_resolve_entity_mapping_values(app_with_users):
 
     executor = app_with_users.finalize()()
 
+    # Act
     result = await executor.fetch(_Lookup(ids={4}))
 
+    # Assert
     assert result == {4: _Team(owner=_User(id=4))}
 
 
 @pytest.mark.anyio
 async def test_query_subclass_specializes_list_items(app):
+    # Arrange
     class _Page[T](Query[list[T]]):
         pass
 
@@ -192,13 +219,16 @@ async def test_query_subclass_specializes_list_items(app):
 
     executor = app.finalize()()
 
+    # Act
     result = await executor.fetch(_UserPage())
 
+    # Assert
     assert result == [_User(id=1)]
 
 
 @pytest.mark.anyio
 async def test_query_family_specializes_mapping_keys_and_values(app):
+    # Arrange
     class _Index[V, K](Query[dict[K, V]]):
         pass
 
@@ -208,13 +238,16 @@ async def test_query_family_specializes_mapping_keys_and_values(app):
 
     executor = app.finalize()()
 
+    # Act
     result = await executor.fetch(_Index[str, int]())
 
+    # Assert
     assert result == {1: 'v'}
 
 
 @pytest.mark.anyio
 async def test_query_can_return_none(app):
+    # Arrange
     class _Empty(Query[None]):
         pass
 
@@ -224,24 +257,32 @@ async def test_query_can_return_none(app):
 
     executor = app.finalize()()
 
+    # Act
     result = await executor.fetch(_Empty())
 
+    # Assert
     assert result is None
 
 
 def test_unbound_output_rejected_at_registration(app):
+    # Arrange
     class Unbound(Query):
         pass
 
     async def unknown() -> int:
         return 1
 
-    with pytest.raises(QueryRegistrationError, match='concrete Query'):
+    # Act
+    with pytest.raises(QueryRegistrationError) as exc_info:
         app.queries(Unbound)(unknown)
+
+    # Assert
+    exc_info.match('concrete Query')
 
 
 @pytest.mark.anyio
 async def test_nested_constraints_apply_to_outputs_after_annotation_matching(app):
+    # Arrange
     positive = Annotated[int, Field(gt=0)]
 
     class Counts(Query[dict[str, list[positive | None]]]):
@@ -253,14 +294,17 @@ async def test_nested_constraints_apply_to_outputs_after_annotation_matching(app
 
     executor = app.finalize()()
 
+    # Act
     with pytest.raises(ValidationError) as caught:
         await executor.fetch(Counts())
 
+    # Assert
     assert caught.value.errors()[0]['loc'] == ('total', 1)
 
 
 @pytest.mark.anyio
 async def test_typed_dict_backport_can_supply_constrained_model_rows(app):
+    # Arrange
     from typing_extensions import TypedDict as BackportTypedDict
 
     class Raw(BackportTypedDict):
@@ -275,12 +319,15 @@ async def test_typed_dict_backport_can_supply_constrained_model_rows(app):
 
     executor = app.finalize()()
 
+    # Act
     result = await executor.fetch(Page())
 
+    # Assert
     assert result == [_User(id=23)]
 
 
 def test_nested_constraint_matching_preserves_key_and_value_types(app):
+    # Arrange
     positive = Annotated[int, Field(gt=0)]
 
     class Counts(Query[dict[str, list[positive | None]]]):
@@ -289,11 +336,16 @@ def test_nested_constraint_matching_preserves_key_and_value_types(app):
     async def counts() -> dict[int, list[str | None]]:
         raise AssertionError
 
-    with pytest.raises(QueryRegistrationError, match='does not match'):
+    # Act
+    with pytest.raises(QueryRegistrationError) as exc_info:
         app.queries(Counts)(counts)
+
+    # Assert
+    exc_info.match('does not match')
 
 
 def test_annotation_matching_preserves_literal_types(app):
+    # Arrange
     from typing import Literal
 
     class Flag(Query[Literal[1]]):
@@ -302,12 +354,17 @@ def test_annotation_matching_preserves_literal_types(app):
     async def flag() -> Literal[True]:
         return True
 
-    with pytest.raises(QueryRegistrationError, match='does not match'):
+    # Act
+    with pytest.raises(QueryRegistrationError) as exc_info:
         app.queries(Flag)(flag)
+
+    # Assert
+    exc_info.match('does not match')
 
 
 @pytest.mark.anyio
 async def test_pydantic_generic_output_inside_query_family_retains_type_and_metadata(app):
+    # Arrange
     class Envelope[T](BaseModel):
         value: T
 
@@ -325,12 +382,14 @@ async def test_pydantic_generic_output_inside_query_family_retains_type_and_meta
 
     executor = app.finalize()()
 
+    # Act
     with pytest.raises(ValidationError) as empty:
         await executor.fetch(Get())
     with pytest.raises(ValidationError) as invalid:
         await executor.fetch(Get())
     result = await executor.fetch(Get())
 
+    # Assert
     assert empty.value.errors()[0]['type'] == 'too_short'
     assert invalid.value.errors()[0]['loc'] == (0, 'value')
     assert isinstance(result[0], Envelope[int])
@@ -340,6 +399,7 @@ async def test_pydantic_generic_output_inside_query_family_retains_type_and_meta
 
 @pytest.mark.anyio
 async def test_pydantic_generic_output_supports_reordered_type_parameters(app):
+    # Arrange
     class Index[K, V](BaseModel):
         values: dict[K, V]
 
@@ -355,12 +415,15 @@ async def test_pydantic_generic_output_supports_reordered_type_parameters(app):
 
     executor = app.finalize()()
 
+    # Act
     result = await executor.fetch(Get())
 
+    # Assert
     assert result.values == {1: 'one'}
 
 
 def test_partially_specialized_collections_are_not_concrete_queries(app):
+    # Arrange
     from typing import TypeVar
 
     item = TypeVar('item')
@@ -368,5 +431,9 @@ def test_partially_specialized_collections_are_not_concrete_queries(app):
     async def unbound() -> list[item]:
         return []
 
-    with pytest.raises(QueryRegistrationError, match='concrete Query'):
+    # Act
+    with pytest.raises(QueryRegistrationError) as exc_info:
         app.queries(Query[list[item]])(unbound)
+
+    # Assert
+    exc_info.match('concrete Query')

@@ -148,10 +148,13 @@ def team_views(app, request, source_calls):
 
 
 def test_summary_plan_distinguishes_source_selection_from_dependencies(team_views):
+    # Arrange
     summary, _ = team_views
 
+    # Act
     plan = summary.explain()
 
+    # Assert
     (root,) = plan.queries
     assert root.selection_parameter == 'selection'
     assert root.handler.dependencies == ('tenant',)
@@ -186,25 +189,40 @@ def team_api(app, team_views, source_calls):
 
 
 def test_team_routes_only_expose_the_tenant_header(team_api):
+    # Arrange
+    expected_paths = {'/summary', '/detail', '/raw'}
+
+    # Act
     paths = team_api.openapi()['paths']
 
-    assert set(paths) == {'/summary', '/detail', '/raw'}
+    # Assert
+    assert set(paths) == expected_paths
     for path in paths.values():
         assert [p['name'] for p in path['get']['parameters']] == ['x-tenant']
 
 
 def test_missing_tenant_rejects_the_request_before_sql(team_api, source_calls):
-    with TestClient(team_api) as client:
-        response = client.get('/summary')
+    # Arrange
+    path = '/summary'
 
+    # Act
+    with TestClient(team_api) as client:
+        response = client.get(path)
+
+    # Assert
     assert response.status_code == 422
     assert source_calls.statements == []
 
 
 def test_summary_reuses_the_first_page_without_loading_relations(team_api, source_calls):
-    with TestClient(team_api) as client:
-        response = client.get('/summary', headers={'X-Tenant': '1'})
+    # Arrange
+    headers = {'X-Tenant': '1'}
 
+    # Act
+    with TestClient(team_api) as client:
+        response = client.get('/summary', headers=headers)
+
+    # Assert
     assert response.status_code == 200
     assert response.json() == [{'id': i} for i in [2, 3, 4, 1]]
     first, cached = source_calls.first_pages
@@ -218,9 +236,14 @@ def test_summary_reuses_the_first_page_without_loading_relations(team_api, sourc
 
 
 def test_detail_loads_relations_only_for_the_authorized_page(team_api, source_calls):
-    with TestClient(team_api) as client:
-        response = client.get('/detail', headers={'X-Tenant': '1'})
+    # Arrange
+    headers = {'X-Tenant': '1'}
 
+    # Act
+    with TestClient(team_api) as client:
+        response = client.get('/detail', headers=headers)
+
+    # Assert
     assert response.status_code == 200
     assert response.json() == [
         {'id': 3, 'owner': 'user-3', 'reviewer': 'user-4'},
@@ -234,11 +257,17 @@ def test_detail_loads_relations_only_for_the_authorized_page(team_api, source_ca
 
 
 def test_source_selection_and_tenant_filters_stay_local_to_each_request(team_api, source_calls):
-    with TestClient(team_api) as client:
-        summary = client.get('/summary', headers={'X-Tenant': '1'})
-        detail = client.get('/detail', headers={'X-Tenant': '1'})
-        raw = client.get('/raw', headers={'X-Tenant': '2'})
+    # Arrange
+    first_tenant = {'X-Tenant': '1'}
+    second_tenant = {'X-Tenant': '2'}
 
+    # Act
+    with TestClient(team_api) as client:
+        summary = client.get('/summary', headers=first_tenant)
+        detail = client.get('/detail', headers=first_tenant)
+        raw = client.get('/raw', headers=second_tenant)
+
+    # Assert
     assert summary.status_code == detail.status_code == raw.status_code == 200
     assert raw.json() == [{'id': 6, 'owner_id': 6, 'reviewer_id': 7, 'region': 'east', 'score': 90}]
     assert source_calls.batches == [{3, 4, 5}]
@@ -269,13 +298,16 @@ def parameterless_inputs(app):
 
 @pytest.mark.anyio
 async def test_source_selection_works_without_a_query_parameter_or_fastapi(app, parameterless_inputs):
+    # Arrange
     standalone = QueryExecutor.create(app.query_annotations)
     view = app.project(ReadTeams, into=Summary)
     executor = view.provider()
 
+    # Act
     raw = await standalone.fetch(ReadTeams())
     projected = await view.fetch(executor, ReadTeams())
 
+    # Assert
     assert raw == [{'id': 42}]
     assert projected == [Summary(id=42)]
     assert parameterless_inputs == [SourceSelection(), SourceSelection(('id',))]
@@ -283,12 +315,17 @@ async def test_source_selection_works_without_a_query_parameter_or_fastapi(app, 
 
 @pytest.mark.anyio
 async def test_injected_source_selection_is_frozen(app, parameterless_inputs):
+    # Arrange
     view = app.project(ReadTeams, into=Summary)
     await view.fetch(view.provider(), ReadTeams())
     (selection,) = parameterless_inputs
 
+    # Act
     with pytest.raises(FrozenInstanceError):
         selection.columns = ('extra',)
+
+    # Assert
+    assert selection.columns == ('id',)
 
 
 class _Ranked(Summary):
@@ -314,45 +351,64 @@ def ranked_inputs(app):
 
 @pytest.mark.anyio
 async def test_model_defaults_and_computed_fields_are_local(app, ranked_inputs):
+    # Arrange
     view = app.project(ReadTeams, into=_Ranked)
     executor = view.provider()
 
+    # Act
     (result,) = await view.fetch(executor, ReadTeams())
 
+    # Assert
     assert ranked_inputs == [SourceSelection(('id',), frozenset({'score'}))]
     assert result.model_dump() == {'id': 42, 'label': 'team', 'score': -42}
 
 
 @pytest.mark.anyio
 async def test_computed_field_cannot_order_a_matching_table_column(app, ranked_inputs):
+    # Arrange
     teams = Table('teams', MetaData(), Column('id', Integer), Column('score', Integer))
     view = app.project(ReadTeams, into=_Ranked)
     await view.fetch(view.provider(), ReadTeams())
     (selection,) = ranked_inputs
 
-    with pytest.raises(SourceSelectionError, match='local source column'):
+    # Act
+    with pytest.raises(SourceSelectionError) as exc_info:
         select_page(teams, selection, columns=('id', 'score'), order_by=('score',), limit=1)
+
+    # Assert
+    exc_info.match('local source column')
 
 
 def test_duplicate_selection_inputs_are_rejected(app):
+    # Arrange
     def duplicate(a: SourceSelection, b: SourceSelection) -> list[Row]:
         return []
 
-    with pytest.raises(QueryRegistrationError, match='multiple SourceSelection'):
+    # Act
+    with pytest.raises(QueryRegistrationError) as exc_info:
         app.queries(ReadTeams)(duplicate)
+
+    # Assert
+    exc_info.match('multiple SourceSelection')
 
 
 def test_selection_cannot_also_be_a_dependency(app):
+    # Arrange
     @app.queries(ReadTeams)
     def conflict(value: Annotated[SourceSelection, Depends(SourceSelection)]) -> list[Row]:
         return []
 
-    with pytest.raises(QueryRegistrationError, match='both a SourceSelection and a dependency'):
+    # Act
+    with pytest.raises(QueryRegistrationError) as exc_info:
         app.project(ReadTeams, into=Summary)
+
+    # Assert
+    exc_info.match('both a SourceSelection and a dependency')
 
 
 @pytest.mark.anyio
 async def test_readme_page_example_runs_against_sqlite(tmp_path, request):
+    # Arrange
     readme = (Path(__file__).parents[1] / 'README.md').read_text()
     sections = (
         '## Quickstart',
@@ -373,6 +429,8 @@ async def test_readme_page_example_runs_against_sqlite(tmp_path, request):
     query = module['BrowseTeams'](region='west', offset=1)
     executor = view.provider()
 
+    # Act
     page = await view.fetch(executor, query)
 
+    # Assert
     assert [row.id for row in page] == list(range(1, 21))

@@ -21,6 +21,7 @@ class _FetchUser(Query[_UserDTO]):
 
 
 def test_sync_endpoint_bridges_async_handler(app) -> None:
+    # Arrange
     fastapi_app = FastAPI()
 
     @app.queries
@@ -36,8 +37,10 @@ def test_sync_endpoint_bridges_async_handler(app) -> None:
 
     app.mount(fastapi_app)
 
+    # Act
     with TestClient(fastapi_app) as client:
         response = client.get('/user/7')
 
+    # Assert
     assert response.status_code == 200
     assert response.json() == {'id': 7, 'name': 'u7'}

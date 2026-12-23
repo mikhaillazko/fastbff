@@ -62,14 +62,17 @@ def client(engine: Engine, captured_sql: list[str]) -> Iterator[TestClient]:
 
 @pytest.mark.parametrize('path', ['/teams', '/teams-async'], ids=['sync', 'async'])
 def test_teams_route_fetches_all_owners_in_one_query(client: TestClient, captured_sql: list[str], path: str) -> None:
+    # Arrange
     expected = [
         {'id': 1, 'owner': {'id': 10, 'name': 'u10'}},
         {'id': 2, 'owner': {'id': 20, 'name': 'u20'}},
         {'id': 3, 'owner': {'id': 10, 'name': 'u10'}},
     ]
 
+    # Act
     response = client.get(path)
 
+    # Assert
     assert response.status_code == 200
     assert response.json() == expected
     user_selects = [statement for statement in captured_sql if 'FROM users' in statement]
