@@ -226,6 +226,46 @@ field validators and model validators run afterwards. Use `@computed_field`
 when a property needs the final validated instance. Keep calculations
 short and free of side effects. Put I/O in a query or batch resolver.
 
+This example extends the quickstart. A team keeps its ID and uses the
+same column to fetch its members. The calculation reads the raw owner ID
+and the resolved members. It can appear before `members` in the class.
+
+```python
+from fastbff import Derive
+
+
+class MembersByTeam(EntityQuery[int, list[User]]):
+    ids: frozenset[int]
+
+
+@bff.queries
+async def load_members(query: MembersByTeam) -> dict[int, list[User]]:
+    groups = {1: [User(id=10, name='Ana')], 2: [User(id=30, name='Lee')]}
+    return {key: groups[key] for key in query.ids if key in groups}
+
+
+def includes_owner(owner: int, members: list[User]) -> bool:
+    return any(user.id == owner for user in members)
+
+
+class Roster(BaseModel, extra='forbid'):
+    id: int
+    owner_is_member: Annotated[bool, Derive(includes_owner)]
+    members: Annotated[list[User], Resolve(MembersByTeam, source='id')]
+
+
+rosters = bff.project(FetchTeams, into=Roster)
+
+
+@api.get('/rosters')
+async def team_rosters(ex: Annotated[QueryExecutor, Depends(rosters.provider)]) -> list[Roster]:
+    return await rosters.fetch(ex, FetchTeams())
+```
+
+The three rows use one `MembersByTeam` call. Team 3 has no group, so
+its response is `{"id": 3, "owner_is_member": false, "members": []}`.
+The original owner loader is outside this view's plan.
+
 ## Project one handler into different responses
 
 Use `bff.project(Source, into=View)` during route setup. A handler that
@@ -548,7 +588,8 @@ class BrowseTeams(Query[list[TeamSlice]]):
 
 
 def team_pages(
-    teams: Table, sessions: Callable[[], Session],
+    teams: Table,
+    sessions: Callable[[], Session],
 ) -> Projection[BrowseTeams, list[TeamSummary]]:
     @bff.queries
     def browse(q: BrowseTeams, selection: SourceSelection) -> list[TeamSlice]:

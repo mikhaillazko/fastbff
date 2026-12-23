@@ -19,8 +19,10 @@ handlers own authorization and I/O. Use synthetic data for public examples.
 - [x] F3 Declare typed calculations over sibling fields and private inputs.
   Compile dependencies, reject cycles and keep validation independent of
   declaration order.
-- [ ] F4 Exercise the combined design in a FastAPI application. Check the
+- [x] F4 Exercise the combined design in a FastAPI application. Check the
   documented example, typing, compatibility matrix and migration behavior.
+- [ ] F5 Integrate the test conventions merged into master during development
+  and repeat the final checks.
 
 ### Field composition decisions and evidence
 
@@ -53,7 +55,7 @@ when another field can read them.
 The 12 new tests cover mixed prebuilt models and rows, validation aliases,
 private columns, key type checks, query plans and SQL projection. A shared
 key is selected once and can still be filtered and ordered. All 282 tests
-passed on locked Python 3.12. Ruff and the consumer typing checks passed.
+passed on Python 3.12. Ruff and the consumer typing checks passed.
 
 #### F3 · Order local calculations by dependency
 
@@ -70,9 +72,34 @@ iterators shared by calculations and relations. A probe that counted
 missing members originally read an exhausted iterator. Both alias and
 explicit source variants now retain all keys. Test invalid calculations,
 retry, defaults, private inputs, nested models and a shared intermediate.
-All 302 locked Python 3.12 tests passed. The 20 calculation cases also
+All 302 Python 3.12 tests passed. The 20 calculation cases also
 passed with the minimum dependencies and on Python 3.14. Ruff and the
 public typing checks passed.
+
+#### F4 · Combined behavior and packaging
+
+Run the README roster example through FastAPI. It returns a public ID, a
+list of members and a calculation using a private owner ID. A separate
+SQLite example checks a sync endpoint and two independent routers with
+sequential and parallel dispatch. The source selects just the two needed
+columns and limits both batches to authorized IDs. Ordering by a calculated
+field that shadows a SQL column is rejected.
+
+In a local comparison using synthetic data, three reduced profile records
+matched the previous transformer outputs for family members and both
+counts. Each query ran once. The years and premium schedules for two
+populated records and one missing ledger also matched. Sharing the
+intermediate reduced interpolation calls from four to two. These checks
+used the host application's DTOs and domain functions with in-memory
+fixtures. They did not exercise a production database.
+
+The 282- and 302-test interim results used the preceding dependency lock.
+Recreated the 3.13 and 3.14 environments from the current lock and verified
+3.12 against it. Before integrating the newer master tests, 306 tests passed
+on each locked interpreter and the newer dependency stack. The minimum
+stack passed 299 with 7 feature skips. Both archives contained all 42
+package files and both README tests passed against an isolated wheel
+without SQLAlchemy.
 
 ## Projection planning · 2026-12-23
 

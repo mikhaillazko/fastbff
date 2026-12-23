@@ -6,6 +6,8 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from fastbff import profile
+
 
 def test_readme_quickstart(tmp_path):
     readme = Path(__file__).parents[1] / 'README.md'
@@ -34,3 +36,25 @@ def test_readme_quickstart(tmp_path):
             assert response.json() == [
                 {'id': index, 'owner': {'id': key, 'name': f'user-{key}'}} for index, key in enumerate((10, 20, 10), 1)
             ]
+
+
+def test_readme_rosters_use_only_the_grouped_loader(tmp_path):
+    readme = (Path(__file__).parents[1] / 'README.md').read_text()
+    sections = ('## Quickstart', '### Calculate fields from other values')
+    code = [readme.split(title + '\n', 1)[1].split('```python\n', 1)[1].split('\n```', 1)[0] for title in sections]
+    example = tmp_path / 'rosters.py'
+    example.write_text('\n\n'.join(code))
+    module = runpy.run_path(str(example))
+    view = module['rosters']
+
+    with TestClient(module['api']) as client, profile() as trace:
+        response = client.get('/rosters')
+
+    assert response.status_code == 200
+    assert response.json() == [
+        {'id': 1, 'owner_is_member': True, 'members': [{'id': 10, 'name': 'Ana'}]},
+        {'id': 2, 'owner_is_member': False, 'members': [{'id': 30, 'name': 'Lee'}]},
+        {'id': 3, 'owner_is_member': False, 'members': []},
+    ]
+    assert trace.calls_for(module['MembersByTeam']) == 1
+    assert module['FetchUsers'] not in {query.query_type for query in view.explain().queries}
