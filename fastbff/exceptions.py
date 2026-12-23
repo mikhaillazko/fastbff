@@ -1,9 +1,7 @@
 """Public exception hierarchy for ``fastbff``.
 
-All errors raised by the library subclass :class:`FastBFFError` so callers
-can catch them with a single ``except`` clause. Sub-exceptions are typed by
-concern (registration, caching, dependency resolution) so that targeted
-handling is also possible.
+Library-specific errors subclass :class:`FastBFFError`. Pydantic validation,
+handler exceptions and framework exceptions keep their original types.
 """
 
 
@@ -49,3 +47,19 @@ class CacheKeyError(FastBFFError, TypeError):
     pydantic models, dataclasses). Subclasses :class:`TypeError` because the
     underlying failure is an unhashable value.
     """
+
+
+class ResolveError(FastBFFError, ValueError):
+    """Raised when a relation cannot be matched to the keys of a raw row."""
+
+
+class SourceSelectionError(FastBFFError, ValueError):
+    """A source cannot safely apply the requested columns or page operations."""
+
+
+class QueryCycleError(FastBFFError, RuntimeError):
+    """A query would need to wait for its own unfinished result."""
+
+
+class UnstubbedQueryError(FastBFFError, AssertionError):
+    """A strict mock received a query without an explicit stub."""

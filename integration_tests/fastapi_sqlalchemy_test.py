@@ -6,6 +6,8 @@ payload and the N+1 contract: a single bulk ``SELECT ... FROM users``
 covers the whole page even when rows share owner ids.
 """
 
+from collections.abc import Iterator
+
 import pytest
 from fastapi.testclient import TestClient
 from sample_app import Base
@@ -19,10 +21,10 @@ from sqlalchemy.orm import Session
 
 
 @pytest.fixture()
-def engine() -> Engine:
-    # The module-level StaticPool engine keeps one in-memory connection for the
-    # whole process, so reset the schema per test to keep seed data isolated.
-    Base.metadata.drop_all(db_engine)
+def engine(request: pytest.FixtureRequest) -> Engine:
+    # The engine is shared by the sample app. Disposing its StaticPool
+    # discards the in-memory database after each scenario, even on failure.
+    request.addfinalizer(db_engine.dispose)
     Base.metadata.create_all(db_engine)
     with Session(db_engine) as session:
         session.add_all(
@@ -39,49 +41,39 @@ def engine() -> Engine:
 
 
 @pytest.fixture()
-def captured_sql(engine: Engine) -> list[str]:
+def captured_sql(engine: Engine) -> Iterator[list[str]]:
     statements: list[str] = []
 
     @event.listens_for(engine, 'before_cursor_execute')
     def _capture(conn, cursor, statement, params, context, executemany) -> None:
         statements.append(statement)
 
-    return statements
+    try:
+        yield statements
+    finally:
+        event.remove(engine, 'before_cursor_execute', _capture)
 
 
 @pytest.fixture()
-def client(engine: Engine, captured_sql: list[str]) -> TestClient:
-    return TestClient(fastapi_app)
+def client(engine: Engine, captured_sql: list[str]) -> Iterator[TestClient]:
+    with TestClient(fastapi_app) as http:
+        yield http
 
 
-def test_http_route_returns_expected_payload(client: TestClient, captured_sql: list[str]) -> None:
-    # Act
-    response = client.get('/teams')
-
-    # Assert
-    assert response.status_code == 200
-    assert response.json() == [
+@pytest.mark.parametrize('path', ['/teams', '/teams-async'], ids=['sync', 'async'])
+def test_teams_route_fetches_all_owners_in_one_query(client: TestClient, captured_sql: list[str], path: str) -> None:
+    # Arrange
+    expected = [
         {'id': 1, 'owner': {'id': 10, 'name': 'u10'}},
         {'id': 2, 'owner': {'id': 20, 'name': 'u20'}},
         {'id': 3, 'owner': {'id': 10, 'name': 'u10'}},
     ]
-    # Assert — overlapping owner ids collapse into a single bulk SELECT against users.
-    user_selects = [statement for statement in captured_sql if 'FROM users' in statement]
-    assert len(user_selects) == 1
 
-
-def test_async_route_returns_expected_payload(client: TestClient, captured_sql: list[str]) -> None:
-    """The async endpoint (`await fetch`) returns the same payload and holds the
-    same single-bulk-SELECT N+1 contract as the sync route."""
     # Act
-    response = client.get('/teams-async')
+    response = client.get(path)
 
     # Assert
     assert response.status_code == 200
-    assert response.json() == [
-        {'id': 1, 'owner': {'id': 10, 'name': 'u10'}},
-        {'id': 2, 'owner': {'id': 20, 'name': 'u20'}},
-        {'id': 3, 'owner': {'id': 10, 'name': 'u10'}},
-    ]
+    assert response.json() == expected
     user_selects = [statement for statement in captured_sql if 'FROM users' in statement]
     assert len(user_selects) == 1

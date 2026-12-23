@@ -2,13 +2,17 @@
 
 | Field      | Value                                       |
 |------------|---------------------------------------------|
-| Status     | Proposed                                    |
+| Status     | Historical. See [current decisions](../../TODO.md) |
 | Deciders   | maintainers                                 |
 | Date       | 2026-05-04                                  |
 | Supersedes | —                                           |
-| Related    | `TODO.md` P0 #2 (DI integration coupling)   |
+| Related    | [Provider guide](../../README.md#fastapi-integration) |
 
 ## Context
+
+The options below describe the original design. The [decision](#decision)
+records how FastBFF now handles dependency injection. The transformer API
+was replaced by `Resolve` in [ADR 0002](0002-async-core-and-resolve-phase.md).
 
 `fastbff` integrates with FastAPI's DI by synthesising a single
 `provide_query_executor` factory at finalize time. The factory's
@@ -97,10 +101,9 @@ instead of patching `__signature__`:
 
 ```python
 src = (
-    "def provide_query_executor("
-    + ", ".join(f"{spec.name}: {ann_repr} = Depends({factory_repr})"
-                for spec in specs)
-    + "): return _build(...)"
+    'def provide_query_executor('
+    + ', '.join(f'{spec.name}: {ann_repr} = Depends({factory_repr})' for spec in specs)
+    + '): return _build(...)'
 )
 exec(src, globals_ns, local_ns)
 ```
@@ -138,7 +141,9 @@ def make_capturer(factory):
         value: Annotated[Any, Depends(factory)],
     ) -> None:
         request.state.fastbff_resolved[factory] = value
+
     return capturer
+
 
 # during app.mount(fastapi_app):
 deps = [Depends(make_capturer(f)) for f in self._unique_factories()]
@@ -298,6 +303,7 @@ def transform_owner(
 ) -> User | None:
     return qe.fetch(FetchUsers(ids=batch.ids)).get(owner_id)
 
+
 # `FetchUsers` not registered → app.finalize() raises with a message
 # pointing at the transformer, instead of the first request to a route
 # whose response model uses this transformer.
@@ -318,33 +324,52 @@ locals, anything that escapes intra-function reasoning.
 | Provides the static-closure primitive Option D would consume for transitive-dep inference. Lands the building block before committing to D. | Adds an AST pass per `finalize()` call. Cheap, but non-zero on cold start; cached implicitly via `_finalized_for`. |
 | Zero DX impact. Users write transformers exactly as they do today. | If Option D ships later with the same primitive expanded into closure inference, this validator becomes redundant (the closure inference subsumes it). |
 
-## Recommendation
-
-**Phase 1 — ship Option A.** It is the cheapest credible answer to
-the surface concern in TODO P0 #2 (one fewer `__signature__` line,
-generated factory looks like real Python). No behaviour change, no
-test fallout, no DX impact. Estimate: half a day including tests.
-
-**Phase 2 — design Option D as a separate experiment.** It is the
-only option that improves something users feel (per-endpoint
-resolution cost, type-level documentation). The transitive closure
-problem is the only real design question; prototype it with explicit
-listing first (no closure inference) and measure DX before adding
-inference. If the explicit form feels acceptable, ship it. If not,
-pick (b) or (c) for inference. Do not commit to D before the
-prototype.
-
-**Phase 3 — only consider Option C if Option D's prototype reveals
-that we want fastbff to evolve faster than FastAPI's Depends
-semantics allow.** This is unlikely. C is a non-trivial rewrite for a
-benefit (zero version coupling) that has not bitten us in real
-usage.
-
-**Reject Option B.** It pays for route rewriting (the cost of D's
-mount step) without buying per-endpoint scoping (the value of D). The
-`request.state` plumbing introduces a new failure mode without a
-matching upside.
-
 ## Decision
 
-To be filled in after maintainer review.
+Keep synthesized provider signatures and let FastAPI resolve dependencies.
+`QueryExecutor` and `SyncQueryExecutor` have parameterless constructors.
+Only the [FastAPI adapter](../../fastbff/integrations/fastapi.py) needs
+to generate a signature for the selected query graph.
+
+### Dependency declarations
+
+Give each handler or resolver dependency its own parameter, preserving its
+annotation and `Depends` or `Security` marker. Combining parameters by
+`(dependency, use_cache)` would collapse distinct implicit factories,
+uncached occurrences and security scopes. FastAPI decides which values
+to reuse and when to clean them up. The executor supplies itself directly
+to handlers to avoid a circular dependency.
+
+FastAPI resolves `use_cache=False` parameters when injecting the executor.
+Each query dispatch uses the values already bound to that executor.
+
+### Binding and mounting
+
+- Track generated defaults separately so re-finalization preserves explicit
+  overrides, including direct edits to `dependency_overrides`.
+- `mount()` updates the host's existing override dictionary. FastBFF wins
+  on matching keys. Unrelated host overrides stay in place.
+- `bind()` updates all mounted hosts, tracked through weak references.
+  Direct edits to FastBFF's dictionary propagate on the next mount.
+  Values already resolved for a request remain unchanged.
+- Providers capture registrations and dependency slots together.
+  Remount after adding handlers to update class-based injection.
+  Routes using a provider directly keep their original callable.
+
+### FastAPI implementation review (2026-10-11)
+
+The review of FastAPI 0.143.0 found that
+[`dependencies/utils.py`](https://github.com/fastapi/fastapi/blob/0.143.0/fastapi/dependencies/utils.py)
+reads callable signatures, applies overrides and manages generator cleanup.
+[`dependencies/models.py`](https://github.com/fastapi/fastapi/blob/0.143.0/fastapi/dependencies/models.py)
+includes the callable, relevant OAuth scopes and lifetime scope in the
+dependency cache key. Forwarding each declaration keeps those rules in
+FastAPI and avoids calling its private dependency solver.
+
+[`routing.py`](https://github.com/fastapi/fastapi/blob/0.143.0/fastapi/routing.py)
+builds dependency graphs when routes are registered. FastBFF subsequently
+implemented [route-specific providers](../../README.md#route-specific-providers)
+so FastAPI can see their dependencies at that point. Providers follow
+`Resolve` targets and take explicit roots for dynamic fetches. The
+[CI matrix](../../.github/workflows/ci.yml) now exercises minimum, locked
+and latest compatible framework versions.

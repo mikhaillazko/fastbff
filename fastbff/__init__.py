@@ -5,8 +5,8 @@ Public surface
 
 App / Router
 ~~~~~~~~~~~~
-- :class:`FastBFF` — composition root: bundles the queries registry and exposes
-  FastAPI-native DI via :meth:`FastBFF.mount`.
+- :class:`FastBFF` — compose queries and expose route-specific FastAPI
+  dependencies with :meth:`FastBFF.executor_for` or mount the full graph.
 - :class:`QueryRouter` — local registration scope, attached via
   :meth:`FastBFF.include_router`.
 
@@ -25,8 +25,10 @@ Composition
 ~~~~~~~~~~~
 - :class:`Resolve` — field annotation declaring how a relation field is
   populated (``Resolve(SomeEntityQuery)`` or ``Resolve(resolver=fn)``). The
-  executor runs a plan → concurrent-fetch → merge pipeline; ``model_validate``
-  stays context-free.
+  executor batches and merges rows before output validation. Parallel
+  field resolution is opt-in.
+- :class:`QueryEvent` and :class:`ResolveEvent` — optional execution metrics.
+- :func:`profile` — correlate those events for one scope and its child tasks.
 
 Exceptions
 ~~~~~~~~~~
@@ -36,20 +38,34 @@ Exceptions
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _version
 
+from fastbff.core.inspection import QueryPlan
+from fastbff.core.query import EntityQuery
+from fastbff.core.query import Query
+from fastbff.core.registry import QueryRouter
+from fastbff.events import ExecutionEvent
+from fastbff.events import QueryEvent
+from fastbff.events import ResolveEvent
+from fastbff.exceptions import CacheKeyError
+from fastbff.exceptions import FastBFFError
+from fastbff.exceptions import QueryCycleError
+from fastbff.exceptions import QueryNotRegisteredError
+from fastbff.exceptions import QueryRegistrationError
+from fastbff.exceptions import RegistrationError
+from fastbff.exceptions import ResolveError
+from fastbff.exceptions import ResolveRegistrationError
+from fastbff.exceptions import SourceSelectionError
+from fastbff.exceptions import UnstubbedQueryError
+from fastbff.execution.executor import QueryExecutor
+from fastbff.execution.executor import SyncQueryExecutor
+from fastbff.profiling import ExecutionProfile
+from fastbff.profiling import ProfileSpan
+from fastbff.profiling import profile
+
 from .app import FastBFF
-from .exceptions import CacheKeyError
-from .exceptions import FastBFFError
-from .exceptions import QueryNotRegisteredError
-from .exceptions import QueryRegistrationError
-from .exceptions import RegistrationError
-from .exceptions import ResolveRegistrationError
-from .query_executor.query import EntityQuery
-from .query_executor.query import Query
-from .query_executor.query_executor import QueryExecutor
-from .query_executor.query_executor import SyncQueryExecutor
-from .query_executor.query_executor_mock import QueryExecutorMock
-from .resolve import Resolve
-from .router import QueryRouter
+from .composition.plan import Resolve
+from .composition.projection import SourceSelection
+from .projection import Projection
+from .testing import QueryExecutorMock
 
 try:
     __version__ = _version('fastbff')
@@ -69,11 +85,25 @@ __all__ = [
     'SyncQueryExecutor',
     # Composition
     'Resolve',
+    'Projection',
+    'SourceSelection',
+    'QueryPlan',
+    # Observability
+    'ExecutionEvent',
+    'ExecutionProfile',
+    'ProfileSpan',
+    'profile',
+    'QueryEvent',
+    'ResolveEvent',
     # Exceptions
     'CacheKeyError',
     'FastBFFError',
+    'QueryCycleError',
     'QueryNotRegisteredError',
     'QueryRegistrationError',
     'RegistrationError',
+    'ResolveError',
     'ResolveRegistrationError',
+    'SourceSelectionError',
+    'UnstubbedQueryError',
 ]

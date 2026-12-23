@@ -6,522 +6,720 @@
 [![Python versions](https://img.shields.io/pypi/pyversions/fastbff.svg)](https://pypi.org/project/fastbff/)
 [![License: MIT](https://img.shields.io/pypi/l/fastbff.svg)](https://github.com/mikhaillazko/fastbff/blob/master/LICENSE)
 
-Simple back-end for front-end using Pydantic. Declarative data composition with typed
-queries, a resolve pipeline, dependency injection, and automatic N+1 avoidance. Suitable
-for modular monolithic systems.
+**fastbff** builds Pydantic responses from batched queries in FastAPI.
+If 100 teams share 12 owners, a team query can return the owner IDs and
+a single user query can load all 12 owners. The endpoint receives
+validated team models.
 
-## Features
-
-- **Declarative data composition** — describe the shape of a response once on a Pydantic
-  model; fetching happens automatically.
-- **Zero orchestration boilerplate** — `@queries` handlers return raw rows; the framework
-  runs Plan + Fetch + Merge at the dispatch boundary.
-- **Typed queries** — `Query[T]` carries its own return type, *or* register a plain
-  function with a typed signature; both forms cache identically.
-- **Automatic N+1 avoidance** — `Resolve` fields declare how a relation is populated and
-  the framework plans a single bulk fetch per relation field per page instead of one call
-  per row.
-- **Two-level cache** — call-level (identical query args) plus entity-level (`EntityQuery`:
-  overlapping ID sets are merged into one fetch with only the missing ids).
-- **Async-native executor** — `await query_executor.fetch(...)` on async endpoints; a
-  `SyncQueryExecutor` facade bridges onto the event loop for sync endpoints.
-- **Dependency injection** — built on FastAPI's `Depends`; the same `QueryExecutor` /
-  repository / session is shared across every handler and resolver in a request scope.
-- **Routers** — register handlers locally on a `QueryRouter` and merge them into a `FastBFF`
-  app with `app.include_router(router)`, mirroring FastAPI's `APIRouter`.
-
-> Upgrading from 0.2? See [`docs/migration/0.2-to-0.3.md`](docs/migration/0.2-to-0.3.md)
-> for the exact old→new mapping. `@transformer` / `BatchArg` / `build_transform_annotated`
-> are replaced by `Resolve`; `afetch` is gone (`fetch` is now a coroutine).
+> This guide describes the development branch. See the [changelog](CHANGELOG.md)
+> for release changes and [the work log](TODO.md) for architectural decisions.
+> The [0.2 to 0.3 migration guide](docs/migration/0.2-to-0.3.md) covers the
+> original move from transformers to `Resolve`.
 
 ## Install
 
+Use Python 3.12 or newer. The runtime dependencies are Pydantic 2,
+FastAPI and AnyIO. The SQLAlchemy adapter is optional.
+
 ```bash
 pip install fastbff
+pip install 'fastbff[sqlalchemy]'  # for the SQLAlchemy example
 ```
 
-Runtime deps: `pydantic>=2`, `fastapi>=0.100`. Python 3.12+ (uses PEP 695 generics).
+To run the development examples from a checkout, use `uv sync --locked`.
 
 ## Quickstart
 
-```python
-from dataclasses import dataclass
-from typing import Annotated
+Save this example as `example.py`. Both routes return three teams with
+their owners. Each HTTP request runs `fetch_users` once with IDs 10 and 20.
 
-from fastapi import Depends, FastAPI
+```python
+from typing import Annotated
+from typing import TypedDict
+
+from fastapi import Depends
+from fastapi import FastAPI
 from pydantic import BaseModel
 
-from fastbff import (
-    EntityQuery,
-    FastBFF,
-    Query,
-    QueryExecutor,
-    QueryRouter,
-    Resolve,
-    SyncQueryExecutor,
-)
-
-# --- Domain -----------------------------------------------------------------
-
-@dataclass(frozen=True)
-class User:
-    id: int
-    name: str
-
-# --- Router -----------------------------------------------------------------
+from fastbff import EntityQuery
+from fastbff import FastBFF
+from fastbff import Query
+from fastbff import QueryExecutor
+from fastbff import QueryRouter
+from fastbff import Resolve
+from fastbff import SyncQueryExecutor
 
 router = QueryRouter()
 
-# --- Entity query -----------------------------------------------------------
-# `EntityQuery[K, V]` opts into entity-level caching: overlapping id sets share
-# cached entries and only the missing ids are fetched.
+
+class User(BaseModel):
+    id: int
+    name: str
+
 
 class FetchUsers(EntityQuery[int, User]):
     ids: frozenset[int]
 
+
 @router.queries
-def fetch_users(query: FetchUsers) -> dict[int, User]:
-    return {i: User(id=i, name=f'u{i}') for i in query.ids}
+async def fetch_users(query: FetchUsers) -> dict[int, User]:
+    return {i: User(id=i, name=f'user-{i}') for i in query.ids}
 
-# --- Response model with a Resolve field -----------------------------------
-# The raw row value for `owner` (an id) is the key into FetchUsers' dict[int, User]
-# result. The render pipeline collects every owner id across the page and issues a
-# single bulk fetch.
 
-class TeamDTO(BaseModel):
+class Team(BaseModel):
     id: int
     owner: Annotated[User | None, Resolve(FetchUsers)]
 
-# --- Page-rendering query --------------------------------------------------
-# `Query[list[TeamDTO]]` is the output contract; the handler returns honest rows
-# (`list[dict]`) and the framework resolves + validates them to TeamDTO at the
-# dispatch boundary, planning a single bulk `fetch_users` call for the whole page.
 
-class FetchTeams(Query[list[TeamDTO]]):
+class TeamRow(TypedDict):
+    id: int
+    owner: int
+
+
+class FetchTeams(Query[list[Team]]):
     pass
 
+
 @router.queries(FetchTeams)
-def fetch_teams() -> list[dict]:
+def fetch_teams() -> list[TeamRow]:
     return [
         {'id': 1, 'owner': 10},
         {'id': 2, 'owner': 20},
-        {'id': 3, 'owner': 10},  # duplicate id → still just one DB call
+        {'id': 3, 'owner': 10},
     ]
 
-# --- HTTP route -------------------------------------------------------------
 
-fastapi_app = FastAPI()
-
-
-@fastapi_app.get('/teams')
-def list_teams(
-    sync_query_executor: Annotated[SyncQueryExecutor, Depends(SyncQueryExecutor)],
-) -> list[TeamDTO]:
-    return sync_query_executor.fetch(FetchTeams())
+bff = FastBFF()
+bff.include_router(router)
+api = FastAPI()
 
 
-@fastapi_app.get('/teams-async')
-async def list_teams_async(
-    query_executor: Annotated[QueryExecutor, Depends(QueryExecutor)],
-) -> list[TeamDTO]:
-    return await query_executor.fetch(FetchTeams())
+@api.get('/teams')
+async def teams(
+    executor: Annotated[QueryExecutor, Depends(bff.executor_for(FetchTeams))],
+) -> list[Team]:
+    return await executor.fetch(FetchTeams())
 
-# --- Compose ----------------------------------------------------------------
 
-app = FastBFF()
-app.include_router(router)
-app.mount(fastapi_app)
+@api.get('/teams-sync')
+def teams_sync(
+    executor: Annotated[SyncQueryExecutor, Depends(bff.sync_executor_for(FetchTeams))],
+) -> list[Team]:
+    return executor.fetch(FetchTeams())
 ```
 
-A single page of N rows issues **one** `fetch_users(...)` call — regardless of N, and
-regardless of how many duplicate ids the rows contain. The handler honestly types its
-return as `list[dict]`; `Query[list[TeamDTO]]` is the *output* contract that the executor
-honors after running the resolve pipeline.
+Run `uv run --with uvicorn uvicorn example:api` from the checkout.
+The first item from `GET /teams` is
+`{"id": 1, "owner": {"id": 10, "name": "user-10"}}`.
 
-## The resolve pipeline (under the hood)
+## Queries and results
 
-When a `@queries` handler is registered with `Query[list[Model]]` (or `Query[Model]`)
-where the model has `Resolve` fields, fastbff runs a three-phase render automatically
-inside `query_executor.fetch(...)`:
+`Query[T]` declares the type that `fetch` returns. Choose the decorator
+according to the handler's parameters.
 
-```
-Phase 1 — Plan    walk the page of rows once and collect the id-set per Resolve field
+| Handler | Registration |
+| --- | --- |
+| Accepts a query object | `@bff.queries` with one concrete query parameter |
+| Needs only dependencies or takes no parameters | `@bff.queries(FetchTeams)` |
+| Loads entities by ID | `@bff.queries` with an `EntityQuery[K, V]` parameter |
 
-Phase 2 — Fetch   one bulk call per field, all fields fetched concurrently
-                  (asyncio.gather); entity queries collapse overlapping ids
+The same rules apply to `@router.queries`. Omitting both the query
+parameter and the explicit query type raises `QueryRegistrationError`
+at registration time.
 
-Phase 3 — Merge   substitute the resolved values into each row, then
-                  Model.model_validate(row) — context-free, side-effect-free
-```
+Register handlers directly on the app or collect them in a `QueryRouter`.
+`include_router` checks the whole bundle before adding any handler. A
+duplicate query or function fails registration. Declare types and
+dependencies at module scope when using postponed annotations so Python
+can resolve their names.
 
-One bulk query per relation field is the N+1 guarantee. Nested resolve-bearing models
-resolve depth-first — a field typed as another `Resolve`-bearing model re-enters the
-pipeline as its own batch, so the one-bulk-fetch-per-field guarantee holds recursively.
+A handler must annotate its return value. It can return `T` directly or
+provide mappings in place of Pydantic models, including a single row,
+optional row, list or dictionary of rows. In the example, `TeamRow.owner`
+is an integer and `Team.owner` is a resolved user. Raw rows can use
+`TypedDict`, `dict` or a mapping type. The executor validates the final
+result using Pydantic's `TypeAdapter` for `T`, including scalar constraints
+and models without relations. Normal Pydantic coercion and instance
+revalidation rules apply. Validation failures retain field paths and
+allow a later retry.
 
-Handlers that already build model instances directly (e.g. `dict[int, User]` queries
-constructing `User(...)` per row) flow through unchanged — already-validated values are
-detected and the render is a no-op.
+### Semantic ID checks
 
-## Core concepts
+Use the same `typing.NewType` declaration on a raw `TypedDict` column and
+its `EntityQuery` key. For example, `UserId = NewType("UserId", int)`
+distinguishes an owner ID from a `TeamId`, even when both use integers.
+If both declarations are semantic IDs and disagree, provider compilation
+raises `ResolveRegistrationError` with the field, column and loader.
+FastBFF follows string validation aliases and nested typed rows. Plain
+integers and untyped mappings keep the regular key normalization rules.
+The check compares annotations. It cannot detect mislabeled integer values.
 
-### `Query[T]` + `@queries`
+### How relations work
 
-A `Query[T]` subclass is a typed request object whose return type `T` is recovered
-from Pydantic's own generic metadata.
+A provider compiles an immutable plan for its selected queries. It follows
+nested Pydantic fields, including recursive models, without attaching
+state to the DTO classes. At dispatch, each relation field collects its
+distinct keys across the page. Sibling fields on the same model that
+use the same ID-only entity query share a batch. For example, owners
+`{10, 20}` and reviewers `{20, 30}` load `{10, 20, 30}` once. The renderer
+substitutes results into copies of the rows. Nested rows batch at each level.
+Already constructed DTOs skip relation loading. Keep raw input trees finite.
+
+- `Resolve(FetchUsers)` targets a registered entity query. Its only required
+  input can be the ID collection. Keys are normalized to the entity key type
+  before collection and lookup. Use a string validation alias when the raw
+  column has a different name. Each resolved field needs its own input
+  key. To return both a raw ID and the resolved object, supply the ID under
+  two keys, for example `owner_id` and `owner`. Resolution replaces only
+  `owner` in the copy that Pydantic validates. A typed source can use the
+  field name in place of its alias when the model allows name validation.
+- A missing scalar key produces `None`. Use an optional field to accept it.
+  Collection fields keep order and duplicates, skipping null and absent
+  keys. An omitted field with a default keeps that default.
+- `Resolve(resolver=fn)` accepts a sync or async callable. Its first
+  positional argument is the frozenset of keys. It returns a mapping from
+  those keys to values. Use this form to supply extra inputs such as a
+  tenant or to apply custom filtering.
+
+For example, the following resolver uses the request executor to fetch
+users and keeps only even IDs.
 
 ```python
-class FetchUser(Query[User]):
-    user_id: int
-
-@app.queries
-def fetch_user(query: FetchUser) -> User:
-    ...
-```
-
-Parameterless queries pass the request type to the decorator:
-
-```python
-class FetchAll(Query[list[User]]):
-    pass
-
-@app.queries(FetchAll)
-def fetch_all() -> list[User]:
-    ...
-```
-
-Return-type mismatches raise `QueryRegistrationError` at registration time, not at
-runtime.
-
-### `EntityQuery[K, V]`
-
-`EntityQuery[K, V]` is the opt-in form for entity-level caching. Subclass it with an
-`ids` field and return a `dict[K, V]`:
-
-```python
-class FetchUsers(EntityQuery[int, User]):
-    ids: frozenset[int]
-
-@app.queries
-def fetch_users(query: FetchUsers) -> dict[int, User]:
-    ...
-```
-
-Overlapping ID sets are merged: a second call with ids `{2, 3, 4}` after the first with
-`{1, 2, 3}` only fetches `{4}`. Absent ids (missing from the returned dict) are remembered
-too, so asking again doesn't hit the backend. A plain `Query[dict[K, V]]` still works but
-gets **call-level** caching only — so adding an unrelated iterable field can never silently
-change cache semantics.
-
-### `QueryExecutor.fetch` (async) and `SyncQueryExecutor`
-
-`QueryExecutor` is a per-request dispatcher with two caching layers:
-
-- **Call-level** — identical query args return the cached result.
-- **Entity-level** — for `EntityQuery` requests, overlapping ID sets are merged and only
-  the missing ids are fetched.
-
-Absence is cached per-executor (per-request). With FastAPI integration (below) each
-request gets a fresh executor automatically.
-
-`QueryExecutor.fetch` is a **coroutine** — `await` it on async endpoints:
-
-```python
-@fastapi_app.get('/teams')
-async def list_teams(
-    query_executor: Annotated[QueryExecutor, Depends(QueryExecutor)],
-) -> list[TeamDTO]:
-    return await query_executor.fetch(FetchTeams())
-```
-
-Sync endpoints inject `SyncQueryExecutor` instead and call `.fetch(...)` directly.
-Starlette runs a `def` endpoint in a worker thread; `SyncQueryExecutor` bridges onto the
-event loop from there, so async handlers still work from a sync endpoint:
-
-```python
-@fastapi_app.get('/teams')
-def list_teams(
-    sync_query_executor: Annotated[SyncQueryExecutor, Depends(SyncQueryExecutor)],
-) -> list[TeamDTO]:
-    return sync_query_executor.fetch(FetchTeams())
-```
-
-### `Resolve`
-
-A `Resolve` annotation declares how a relation field is populated. It is inert Pydantic
-metadata — it carries no core schema, so a model with `Resolve` fields validates as a
-plain model once the resolved values are substituted in. Resolvers are discovered
-automatically from the response models your queries return — there is no decorator to add.
-
-**Query form** — `Resolve(SomeEntityQuery)`. The raw row value for the field is a key (or
-an iterable of keys) into the `EntityQuery`'s `dict[K, V]` result:
-
-```python
-class TeamDTO(BaseModel):
-    id: int
-    owner: Annotated[User | None, Resolve(FetchUsers)]   # key = raw row['owner']
-```
-
-**Resolver form** — `Resolve(resolver=fn)`, for custom logic (filtering, deriving keys, or
-calling something other than an `EntityQuery`). `fn` is a batch-first callable
-`(ids, *deps) -> dict[key, value]`, sync or `async def`. It receives the collected id-set
-plus a `QueryExecutor` injected by **type** (`executor: QueryExecutor`, no `Depends`); any
-`Annotated[Dep, Depends(...)]` params are injected exactly as a handler's are:
-
-```python
-async def resolve_owner(ids: frozenset[int], executor: QueryExecutor) -> dict[int, User]:
+async def even_owners(ids: frozenset[int], executor: QueryExecutor) -> dict[int, User]:
     users = await executor.fetch(FetchUsers(ids=ids))
-    return {i: u for i, u in users.items() if u.active}
+    return {key: user for key, user in users.items() if key % 2 == 0}
 
-class TeamDTO(BaseModel):
+
+class FilteredTeam(BaseModel):
+    owner: Annotated[User | None, Resolve(resolver=even_owners)]
+```
+
+The call inside `even_owners` is dynamic. Include `FetchUsers` explicitly
+in the route's provider along with the page query that uses `FilteredTeam`.
+
+## Project one handler into different responses
+
+Use `bff.project(Source, into=View)` during route setup. A handler that
+returns a mapping, a list of mappings or either optional shape can serve
+multiple Pydantic models. For example, add these routes to the quickstart.
+
+```python
+class TeamSummary(BaseModel):
     id: int
-    owner: Annotated[User | None, Resolve(resolver=resolve_owner)]
+
+
+summary = bff.project(FetchTeams, into=TeamSummary)
+detail = bff.project(FetchTeams, into=Team)
+
+
+@api.get('/team-summaries')
+async def summaries(
+    ex: Annotated[QueryExecutor, Depends(summary.provider)],
+) -> list[TeamSummary]:
+    return await summary.fetch(ex, FetchTeams())
+
+
+@api.get('/team-details')
+def details(
+    ex: Annotated[SyncQueryExecutor, Depends(detail.sync_provider)],
+) -> list[Team]:
+    return detail.fetch_sync(ex, FetchTeams())
 ```
 
-A field annotated as a collection (`list[User]`) whose raw value is an iterable of keys is
-resolved element-wise from the same bulk fetch. Reuse a `Resolve` field annotation on as
-many models as you like.
+The summary selects `id` and skips the user loader and its dependencies.
+The detail view batches owners. `detail.explain()` shows both the selected
+columns and the dependencies. Add `include=(OtherQuery,)` to `project`
+for a fetch made dynamically by the handler or a custom resolver.
 
-### Dependency injection
+Each projection invokes the original handler with the original query
+parameters. It selects the view's top-level columns from the raw rows,
+resolves relations and validates the **selected view** directly. Validators
+and relations belonging only to the original response model do not run.
+Keep authorization shared by all views in the source handler or its
+dependencies. Use a string validation alias for a different source column.
+Use raw mapping handlers for projection. Already constructed models and
+entity queries are unsupported as projection sources.
 
-fastbff defers to FastAPI's own DI: every registered handler is left as-is,
-and at finalize time the app synthesises a single `provide_query_executor`
-factory whose signature declares the union of every handler's and resolver's
-`Annotated[..., Depends(...)]` parameters. FastAPI resolves that graph
-once per request and the executor hands the resolved values to each
-handler / resolver at dispatch time.
+Pass the matching executor to `view.fetch` or `view.fetch_sync`. Ordinary
+`executor.fetch` keeps the source query's original result type on regular
+providers. Each view has its own request cache. Registering the same view
+again reuses its provider. Use `mock.stub_projection(summary, results)` to
+stub a single view independently of `mock.stub_query`. Pass the complete
+response. The mock validates its shape when installing the stub and runs
+no source or relation handlers.
 
-```python
-@app.queries
-def fetch_users(query: FetchUsers, session: DBSession) -> dict[int, User]:
-    # `session: DBSession` is Annotated[Session, Depends(get_session)] elsewhere
-    ...
-```
+### Discover one-hop relations
 
-`FastBFF` is a `dependency_overrides_provider` — its
-`dependency_overrides` dict is the same one FastAPI uses. The
-`app.bind(target, factory)` helper is a thin wrapper that writes into it
-and accepts both a bare class and its `Annotated[Class, Depends(Class)]`
-alias, mapping both to the same override key:
-
-```python
-app.bind(QueryExecutor, lambda: shared_executor)
-app.bind(SomeService, lambda: FakeService())
-```
-
-Bind *before* `app.mount(fastapi_app)` — `mount` copies overrides into
-the FastAPI app's `dependency_overrides` once.
-
-### Module organisation
-
-Declare your queries, resolvers, and DTOs at module scope. fastbff
-introspects them with `typing.get_type_hints`, which resolves string
-annotations against the *module's* globals — so models declared in
-modules with `from __future__ import annotations` (PEP 563) work out of
-the box, but a class or function defined inside another function and
-referencing other locals will fail to resolve. This is the same
-constraint Pydantic itself imposes.
-
-### `QueryRouter` + `app.include_router`
-
-For multi-module apps, register handlers locally on a `QueryRouter` and attach the
-whole bundle to a `FastBFF` app at composition time — exactly like FastAPI's `APIRouter`:
+To keep a response model independent of its loader, supply an explicit
+set of candidates with `via`. This example builds on the quickstart's
+`User`, `Query`, `EntityQuery` and `FastBFF` imports.
 
 ```python
-from fastbff import FastBFF, QueryRouter
+from typing import NewType
 
-# users/handlers.py
-router = QueryRouter()
+from pydantic import Field
 
-@router.queries
-def fetch_users(query: FetchUsers) -> dict[int, User]: ...
-
-# main.py
-app = FastBFF()
-app.include_router(router)
-```
-
-`include_router` merges the router's queries into the app's registry and rewires the
-router's DI plumbing to share the app's. `Resolve` fields on response models continue to
-work — no rebuilding required.
-
-Duplicate registrations (same `Query` subclass or same function on both router and app)
-raise `QueryRegistrationError` at include time so collisions surface during composition,
-not at runtime.
-
-### FastAPI integration
-
-`QueryExecutor` / `SyncQueryExecutor` are request-scoped naturally: annotate an endpoint
-parameter as `Annotated[QueryExecutor, Depends(QueryExecutor)]` (async) or
-`Annotated[SyncQueryExecutor, Depends(SyncQueryExecutor)]` (sync) and FastAPI's own
-`Depends(...)` pipeline resolves a fresh instance per request. A complete route:
-
-```python
-from collections.abc import Iterator
-from typing import Annotated
-
-from fastapi import Depends, FastAPI
-from pydantic import BaseModel
-from sqlalchemy import create_engine, select
-from sqlalchemy.orm import Session, sessionmaker
-
-from fastbff import EntityQuery, FastBFF, Query, QueryExecutor, Resolve, SyncQueryExecutor
-
-# --- SQLAlchemy wiring -----------------------------------------------------
-
-engine = create_engine('postgresql+psycopg://localhost/app')
-SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
+UserId = NewType('UserId', int)
 
 
-def get_db_session() -> Iterator[Session]:
-    with SessionLocal() as session:
-        yield session
+class Directory(EntityQuery[UserId, User]):
+    ids: frozenset[UserId]
 
 
-DBSession = Annotated[Session, Depends(get_db_session)]
-
-# --- App + route -----------------------------------------------------------
-
-app = FastBFF()
-fastapi_app = FastAPI()
+class Record(TypedDict):
+    owner_id: UserId
+    reviewer_id: UserId
 
 
-class UserDTO(BaseModel):
-    id: int
-    name: str
-
-
-class FetchUsers(EntityQuery[int, UserDTO]):
-    ids: frozenset[int]
-
-
-@app.queries
-def fetch_users(query: FetchUsers, session: DBSession) -> dict[int, UserDTO]:
-    rows = session.execute(select(UserRow).where(UserRow.id.in_(query.ids))).scalars().all()
-    return {row.id: UserDTO(id=row.id, name=row.name) for row in rows}
-
-
-class TeamDTO(BaseModel):
-    id: int
-    owner: Annotated[UserDTO | None, Resolve(FetchUsers)]
-
-
-class FetchTeams(Query[list[TeamDTO]]):
+class ReadTeams(Query[list[Record]]):
     pass
 
 
-@app.queries(FetchTeams)
-def fetch_teams(session: DBSession) -> list[dict]:
-    return [dict(row) for row in session.execute(select(TeamRow)).mappings().all()]
+class Card(BaseModel):
+    owner: User = Field(validation_alias='owner_id')
+    reviewer: User = Field(validation_alias='reviewer_id')
 
 
-@fastapi_app.get('/teams')
-def list_teams(
-    sync_query_executor: Annotated[SyncQueryExecutor, Depends(SyncQueryExecutor)],
-) -> list[TeamDTO]:
-    return sync_query_executor.fetch(FetchTeams())
+@bff.queries
+async def directory(q: Directory) -> dict[UserId, User]:
+    return {i: User(id=i, name=f'user-{i}') for i in q.ids}
+
+
+@bff.queries(ReadTeams)
+async def records() -> list[Record]:
+    return [{'owner_id': UserId(10), 'reviewer_id': UserId(20)}]
+
+
+cards = bff.project(ReadTeams, into=Card, via=(Directory,))
+
+
+@api.get('/cards')
+async def team_cards(ex: Annotated[QueryExecutor, Depends(cards.provider)]) -> list[Card]:
+    return await cards.fetch(ex, ReadTeams())
 ```
 
-The `fetch_teams` handler honestly returns rows. fastbff reads `Query[list[TeamDTO]]`
-to know the output target, notices `TeamDTO` has a `Resolve` field, and runs the resolve
-pipeline inside the executor so the endpoint receives validated DTOs.
+Both roles share one `Directory` batch. A top-level field selects a
+`TypedDict` column by name or string validation alias. FastBFF matches
+its exact `NewType` key and the target value type, including collection
+items. A local field can keep the ID or expose its underlying type.
+Zero or multiple eligible loaders fail at setup. A loader that needs
+additional required query inputs must be called by a custom resolver.
+Explicit `Resolve` links take precedence. Only selected candidates and
+declared dependencies enter the provider. Use explicit links for nested
+relations. No lookup is inferred from a plain `int` or `str`.
 
-The `DBSession` alias is a plain FastAPI `Depends(...)`. fastbff collects every handler's
-and resolver's `Depends` params into one factory, so FastAPI-style `Depends` parameters
-resolve at request time exactly as they would in a FastAPI route handler. The same
-`Session` instance is reused across every query and resolver in a single request.
+## FastAPI integration
 
-Spell out the `Annotated[..., Depends(...)]` form at every use site — FastAPI walks the
-`Annotated` metadata and resolves a fresh executor per request (per-request cache,
-per-request absence tracking). Override providers in tests via FastAPI's standard
-`fastapi_app.dependency_overrides`, or `app.bind(...)`.
+### Route-specific providers
 
-### SQLAlchemy extension
+For most endpoints use `Depends(bff.executor_for(FetchTeams))` or
+`Depends(bff.sync_executor_for(FetchTeams))` as in the quickstart. Register
+handlers before declaring these routes. FastAPI sees the selected graph
+when building the route, including its body, headers and security schemes
+in OpenAPI. No `mount()` call is needed for direct providers.
 
-Optional extra — install with `pip install fastbff[sqlalchemy]`. The
-`fastbff.sqlalchemy.SqlalchemyConverter` removes the manual `[{...} for row in
-scalars]` loop inside `@queries` handlers:
+The graph contains the specified queries, transitive `Resolve(QueryType)`
+targets and their resolver dependencies. FastAPI resolves that graph
+before the endpoint runs. For any call to `executor.fetch(...)` made
+inside a handler or custom resolver, list the additional query as a root,
+for example `bff.executor_for(FetchTeams, FetchUsers)`. An out-of-scope
+fetch raises `QueryNotRegisteredError`.
+
+The same set of roots reuses its provider even if the order changes.
+With FastAPI's default dependency caching, its sync and async facades
+share one executor per request. Different root sets have independent
+result caches. FastAPI can still reuse a common dependency across them.
+
+### Existing app-wide providers
+
+For class-based injection, call `bff.mount(api)` during application
+setup and use `Depends(QueryExecutor)` or `Depends(SyncQueryExecutor)`.
+This installs overrides that include every registered handler and
+resolver. Even unrelated dependencies can run on a route using this
+provider. The class signature alone cannot advertise their input
+requirements in OpenAPI. Use a direct provider for body parameters,
+route-specific headers or security requirements.
+
+`bff.finalize()` returns the full provider and validates the registry.
+Adding a handler causes the next finalization to build a new snapshot.
+Mount again to publish that snapshot on each host. Providers already
+used directly by routes keep their original graph.
+
+### Dependencies and overrides
+
+Use `Annotated[Service, Depends(factory)]` or a `Depends` default in
+handlers and resolvers. FastAPI controls dependency caching, `Security`
+scopes, overrides and teardown. A parameter typed `QueryExecutor`
+receives the current executor. Use an async handler for nested fetches.
+
+FastAPI resolves each `Depends(factory, use_cache=False)` parameter
+separately when it injects the executor. Subsequent `fetch()` calls on
+that executor reuse the values it received.
+
+- `api.dependency_overrides[factory] = replacement` works for both styles.
+  To replace a specific executor, use the callable returned by
+  `bff.executor_for(...)` as the key.
+- `bff.bind(factory, replacement)` also updates every app already mounted
+  by this instance. Binding `Annotated[Service, Depends(Service)]` uses
+  `Service` as the key. For a separate factory, bind the factory itself.
+- `bff.dependency_overrides` implements FastAPI's
+  `dependency_overrides_provider` interface. `mount` copies these entries
+  into the host's existing dictionary, replacing matching keys and
+  preserving unrelated entries. Direct edits to the FastBFF dictionary
+  require another mount. Explicit executor overrides survive finalization.
+
+FastAPI versions that support [lifespan dependencies](https://fastapi.tiangolo.com/advanced/lifespan/)
+can create an application pool once with `Depends(get_pool, scope='lifespan')`.
+Mount and install overrides before startup. A later override of the pool
+takes effect on the next startup. In tests, use `with TestClient(api)`.
+Use a request-scoped dependency to obtain a session from that pool.
+
+To share a [dependency concurrency limit](https://fastapi.tiangolo.com/advanced/advanced-dependencies/#limit-dependency-concurrency)
+on supported FastAPI versions, reuse the **same** `Depends` object, for
+example in an `Annotated` alias. With `yield` the limit covers cleanup.
+It is local to the worker process and event loop. It does not serialize
+operations on a shared session inside a single request.
+
+## Concurrency and resource ownership
+
+fastbff uses an asyncio event loop. Async handlers and resolvers run
+directly on it. Sync callables run in AnyIO workers with a separate
+allowance of 40 per loop, so synchronous HTTP endpoints can still get
+work done when all of Starlette's default worker slots are occupied.
+The sync facade uses `anyio.from_thread.run` and belongs in a sync
+FastAPI endpoint. Successive calls can run on different worker threads.
+
+**Relation fields run sequentially by default.** This lets one request
+reuse a dependency that requires sequential access. It does not provide
+thread affinity. A thread-bound resource must be created, used and
+closed in the same worker call, or replaced with a suitable async driver.
+
+Set `FastBFF(parallel=True)` to overlap independent fields only when all
+shared resources allow concurrent access. Use separate sessions for
+overlapping database operations. The same rule applies when your code
+starts concurrent `fetch` calls. A failed parallel branch cancels its
+siblings and waits for cleanup. A running sync operation must finish
+before its dependencies are released, so set I/O timeouts in your client.
+A single error keeps its original type. Multiple failures can arrive as
+an `ExceptionGroup`.
+
+## Caching and entity queries
+
+`Query[T]` caches a completed result by query class, field values and
+extras, including fields excluded from serialization. Nested models,
+dataclasses and common containers are normalized by value with their
+runtime types. A plain `Query[dict[K, V]]` uses this call cache too.
+
+`EntityQuery[K, V]` reserves individual keys. After a request for
+`{1, 2, 3}`, asking for `{2, 3, 4}` loads only `{4}`, even when key 2
+was absent. Disjoint loads can proceed independently. Only requested IDs
+are published. All other fields, such as a tenant or locale, separate
+the cache buckets.
+
+Declare `ids: frozenset[K]` or one unambiguous supported collection of
+`K`. A field named `ids` takes precedence. The handler receives only the
+missing keys. Treat them as a set even if the input uses a list. A
+query-form relation requires that field validation preserve the collected
+keys. Choose a custom resolver for transformations.
+
+Sibling batching requires that a key's result be independent of other
+keys in the batch. Set `batch_fields = False` on an entity query to keep
+its field calls separate. Queries with additional input fields, ID
+collections with a declared minimum or maximum length and custom resolvers stay
+separate automatically. The request cache still reuses overlapping IDs.
+
+Set `max_batch_size = 100` on an entity query to limit each backend call
+to 100 missing IDs. Chunks run sequentially and publish their results to
+the request cache together after all chunks validate. The limit applies
+to direct fetches too. A Pydantic length constraint instead checks the
+entire input when constructing the query.
+
+Override `cache_key()` for a custom value-based identity. Include every
+input that changes results, including authorization context represented
+on the query. The executor supplies the concrete query type. For an
+entity query, omit the IDs because the entity cache tracks them separately.
 
 ```python
+class Search(Query[list[User]]):
+    tenant: int
+    term: str
+
+    def cache_key(self) -> tuple[int, str]:
+        # Only appropriate when the backend applies the same normalization.
+        return self.tenant, self.term.casefold()
+```
+
+Concurrent fetches can share work. Cancelling a waiting task leaves the
+producer running. Cancelling the producer cancels its waiters and releases
+the reservation for a retry. Failed work is never stored as a successful
+result. A fetch that would wait for its own unfinished result raises
+`QueryCycleError`. Keep executors request-local and treat cached objects
+as shared values.
+
+## SQLAlchemy projections
+
+Use `SqlalchemyConverter` with a configured synchronous `Session`. For
+the quickstart's `TeamRow`, a projection using an existing SQLAlchemy
+`teams_table` can return rows like this.
+
+```python
+from sqlalchemy import Table
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
 from fastbff.sqlalchemy import SqlalchemyConverter
 
-def make_sqlalchemy_converter(session: DBSession) -> SqlalchemyConverter:
-    return SqlalchemyConverter(session)
 
-SqlalchemyConverterDep = Annotated[SqlalchemyConverter, Depends(make_sqlalchemy_converter)]
-
-
-@app.queries(FetchTeams)
-def fetch_teams(sqlalchemy_converter: SqlalchemyConverterDep) -> list[TeamDTO]:
-    statement = select(TeamRow.id, TeamRow.owner_id.label('owner'))
-    return sqlalchemy_converter.execute_all(statement, list[TeamDTO])
+def read_teams(session: Session, teams_table: Table) -> list[TeamRow]:
+    statement = select(teams_table.c.id, teams_table.c.owner_id.label('owner'))
+    converter = SqlalchemyConverter(session)
+    return converter.execute_all(statement, row_type=TeamRow)
 ```
 
-The converter executes the `Select` and projects rows into the shape the resolve pipeline
-expects — column labels in the `Select` must match field names on the target model
-(`owner_id` labelled `owner` so `Resolve(FetchUsers)` finds its key). The declared return
-type (`list[TeamDTO]`) describes what the *caller* receives after rendering; the converter
-is row-shaped under the hood. Use `execute_one` for `Query[Model]` (single-model) handlers.
+`execute_all(statement)` returns dictionaries. Passing `row_type=TeamRow`
+validates each mapping against that raw row contract. `execute_one`
+returns the first row or `None`. The legacy `return_type` argument is
+deprecated and still returns dictionaries. The executor resolves and
+validates the final DTO. The [sample application](integration_tests/sample_app.py)
+shows the full session dependency, mappings and routes.
 
-### Testing with `QueryExecutorMock`
+### Select columns and paginate at the source
 
-`QueryExecutorMock` builds via `QueryExecutor.create` with the app's `query_annotations`
-index. Stubbed queries return the canned value; un-stubbed queries fall through to the
-real `@queries` handler. Stubs are honoured by both direct `await mock.fetch(...)` calls
-and by the render pipeline (a `Resolve(FetchUsers)` field fetches through the same
-override), so a stubbed `EntityQuery` short-circuits its handler:
+Declare a `SourceSelection` parameter on a query handler to receive the
+raw column names for the active view. This also works for HTTP clients
+that accept a list of fields. Ordinary fetches receive `columns=None`,
+which asks for the handler's full row. FastBFF supplies the selection
+internally and keeps it out of OpenAPI.
+
+With the quickstart and `TeamSummary` above, pass a SQLAlchemy table and
+session factory to this function once during setup.
+
+```python
+from collections.abc import Callable
+
+from pydantic import Field
+from sqlalchemy import Table
+from sqlalchemy.orm import Session
+
+from fastbff import Projection
+from fastbff import SourceSelection
+from fastbff.sqlalchemy import SqlalchemyConverter
+from fastbff.sqlalchemy import select_page
+
+
+class TeamSlice(TypedDict, total=False):
+    id: int
+    owner_id: int
+    region: str
+
+
+class BrowseTeams(Query[list[TeamSlice]]):
+    region: str
+    offset: int = Field(default=0, ge=0)
+
+
+def team_pages(
+    teams: Table,
+    sessions: Callable[[], Session],
+) -> Projection[BrowseTeams, list[TeamSummary]]:
+    @bff.queries
+    def browse(q: BrowseTeams, selection: SourceSelection) -> list[TeamSlice]:
+        statement = select_page(
+            teams,
+            selection,
+            columns=('id', 'owner_id', 'region'),
+            filters={'region': q.region},
+            order_by=('id',),
+            limit=20,
+            offset=q.offset,
+        )
+        with sessions() as session:
+            return SqlalchemyConverter(session).execute_all(statement, row_type=TeamSlice)
+
+    return bff.project(BrowseTeams, into=TeamSummary)
+```
+
+The summary selects only `id`. SQL can still filter on `region`. A view
+with a relation reading `owner_id` also selects that key. `total=False`
+allows different raw columns per view. The output model validates the
+required fields. Keep variable filters, sort options and page boundaries
+on the query so they participate in cache identity.
+
+`columns` lists the raw columns the handler allows. `select_page` accepts
+a table, join or explicit subquery. Use `.where(...)` on its result for
+additional predicates such as tenant restrictions. Filters use equality
+with bound values or `IS NULL`. Prefix a sort key with `-` for descending
+order. Pagination requires ordering. Include a unique tie breaker.
+
+Unknown columns, missing relation keys and operations on resolved fields
+or nested paths raise `SourceSelectionError` before execution. If the sort
+key is a remote owner's name, limiting the source before resolving names
+could change which teams make the page. Use a source that can perform
+that sort or paginate after resolving the complete candidate set.
+
+## Testing
+
+Use `QueryExecutorMock(strict=True)` for isolated tests. It raises
+`UnstubbedQueryError` before any unstubbed handler can run.
 
 ```python
 import asyncio
+
 from fastbff import QueryExecutorMock
 
-mock = QueryExecutorMock.create(query_annotations=app.query_annotations)
-mock.stub_query(FetchUsers, {10: UserDTO(id=10, name='u10')})
+# Arrange
+mock = QueryExecutorMock(strict=True)
+mock.stub_query(FetchUsers, {10: User(id=10, name='test')})
 
+# Act
 result = asyncio.run(mock.fetch(FetchUsers(ids=frozenset({10}))))
-assert result == {10: UserDTO(id=10, name='u10')}
-mock.reset_mock()  # clear stubs; subsequent fetch() calls hit real @queries handlers
+
+# Assert
+assert result[10].name == 'test'
+
+mock.reset_mock()
 ```
+
+For partial mocks, use `QueryExecutorMock.create(bff.query_annotations)`.
+Unstubbed queries then fall through to registered handlers by default.
+Stubs also apply when reached through a relation. Set stubs between
+fetches. Replacing a stub drops earlier results, including rendered
+parents. `reset_mock()` drops stubs and both cache layers.
+
+For standalone handlers with no injected dependencies, use
+`QueryExecutor.create(bff.query_annotations)`. Direct construction
+uses the supplied mapping and performs no FastAPI dependency resolution.
+Exercise request dependencies through `TestClient` or an ASGI client.
+
+## Inspect a query plan
+
+`bff.explain(FetchTeams)` describes the same graph as
+`bff.executor_for(FetchTeams)`. It runs no handlers or dependency factories.
+Omit the roots to inspect the full registry.
+
+```python
+# Arrange
+plan = bff.explain(FetchTeams)
+
+# Act
+print(plan)
+dependents = plan.dependents_of(FetchUsers)
+metadata = plan.to_dict()  # JSON-compatible, with qualified type names
+
+# Assert
+assert dependents == (FetchTeams,)
+```
+
+The immutable `QueryPlan` lists query handlers, directly injected parameter
+names and the model fields leading to relations. Recursive models appear
+once per query. A handler or resolver with a `QueryExecutor` can issue
+dynamic fetches. Include their targets as explicit roots. Reverse lookups
+follow only declared links.
+
+## Execution events
+
+Pass a fast, synchronous callback to `FastBFF(on_event=...)` or
+`QueryExecutor.create(..., on_event=...)`. Use it to measure how much
+work a page actually triggers.
+
+```python
+from fastbff import ExecutionEvent
+from fastbff import QueryEvent
+
+
+def report(event: ExecutionEvent) -> None:
+    if isinstance(event, QueryEvent):
+        print(event.query_type.__name__, event.cache, event.missing, event.status)
+    else:
+        print(event.model.__name__, event.field, event.batch_size, event.status)
+
+
+instrumented = FastBFF(on_event=report)
+instrumented.include_router(router)
+```
+
+A `QueryEvent` describes each real fetch, including cache hits, misses,
+shared work and partial batches. Entity counts report distinct requested
+keys, newly claimed keys and keys already in flight. A `ResolveEvent`
+describes one relation field, including an empty one. Fields that share
+a batch report their own key counts and the same elapsed time. Both events carry
+duration in seconds, status and the exception class on failure. They
+exclude inputs, IDs, results and error messages. Ordinary observer
+exceptions are logged and leave dispatch results unchanged.
+
+### Profile a request
+
+Use `profile()` in a route or a test to check exactly which operations ran.
+Here is a test for the `Card` view above with a fresh request cache.
+
+```python
+from fastbff import ExecutionProfile
+from fastbff import profile
+
+
+async def check_cards() -> ExecutionProfile:
+    # Arrange
+    ex = cards.provider()
+
+    # Act
+    with profile() as trace:
+        await cards.fetch(ex, ReadTeams())
+        await cards.fetch(ex, ReadTeams())
+
+    # Assert
+    assert trace.calls_for(ReadTeams) == 1
+    assert trace.calls_for(Directory) == 1
+    (batch,) = trace.queries_for(Card, 'owner')
+    assert batch.requested == 2
+    assert trace.queries_for(Card, 'reviewer') == (batch,)
+    return trace
+```
+
+`trace.spans` lists completed operations in start order. A span contains
+one query event or all the field events sharing a resolution step.
+`parent_id` points to the enclosing span. `queries_for` returns the direct
+fetches made during that field's resolution, including dynamic ones.
+`QueryEvent.handler_calls` counts handler attempts. A cache hit or a
+waiter makes zero calls. A split batch can make several. Instrument the
+handler separately to count the network requests it makes.
+
+The context manager works with async and sync execution and with existing
+observers. Each scope collects its own child tasks. Nested scopes are
+independent. Only operations completed inside the scope are retained.
+`trace.to_dict()` produces JSON-compatible metadata with relative start
+times, counts and qualified class names. It excludes payloads and IDs.
 
 ## Errors
 
-All errors raised by the library subclass `FastBFFError`:
+Library-specific errors derive from `FastBFFError`.
 
-- `RegistrationError` — base class for the registration-time errors below.
-  - `QueryRegistrationError` — bad `@queries` declaration (missing return type,
-    return type does not match `Query[T]`, multiple `Query[T]` parameters, an
-    `EntityQuery` without a discoverable ids field) or a duplicate registration of the
-    same query function or query type (raised by both `@app.queries` and
-    `app.include_router`).
-  - `ResolveRegistrationError` — bad `Resolve(...)` field (neither or both of a query
-    type and `resolver=` supplied, more than one `Resolve` on a field, or a
-    `Resolve(QueryType)` whose target is not a registered `EntityQuery`). Raised at
-    finalize / mount time.
-- `QueryNotRegisteredError` — `QueryExecutor.fetch` received a query class
-  with no registered handler. Subclasses `KeyError` for back-compat.
-- `CacheKeyError` — a `Query` field value cannot be turned into a cache key
-  (unhashable and not a shape fastbff can normalise). Subclasses `TypeError`.
+| Error | What to check |
+| --- | --- |
+| `QueryRegistrationError` | Query parameter, return annotation, entity ID shape, duplicates or missing injected inputs |
+| `ResolveRegistrationError` | Relation declaration, target registration or batch callable signature |
+| `QueryNotRegisteredError` | Registration and the provider's explicit roots |
+| `CacheKeyError` | Recursive or unsupported cache identity |
+| `QueryCycleError` | Fetches waiting on each other's unfinished work |
+| `ResolveError` | Invalid row shape, cyclic input, changed IDs or invalid resolver mapping |
+| `SourceSelectionError` | Allowed source columns, local filters, ordering and page bounds |
+| `UnstubbedQueryError` | Missing stub in a strict mock |
+
+`RegistrationError` covers both registration errors. Pydantic validation
+errors, HTTP exceptions and handler failures retain their native types.
+Exception notes identify the query and relation field where applicable.
 
 ## Development
 
-This project uses [uv](https://docs.astral.sh/uv/) for dependency management,
-[ruff](https://docs.astral.sh/ruff/) for lint + format,
-[ty](https://docs.astral.sh/ty/) for type checking, and
-[pre-commit](https://pre-commit.com/) to run them on every commit.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the full check matrix.
 
 ```bash
-uv sync                         # install project + dev deps into .venv
-uv run pytest                   # run the test suite
-uv run ruff check . --fix       # lint + autofix
-uv run ruff format .            # format
-uv run ty check fastbff         # type check
-uv run pre-commit install       # install git hooks
-uv run pre-commit run --all-files
+uv sync --locked
+uv run pytest --cov=fastbff --cov-report=term-missing
+uv run ruff check .
+uv run ruff format --check .
+uv run ty check
+uv run pre-commit install
 ```
-
-Tests are colocated with the modules they exercise, using the `_test.py`
-suffix (e.g. `fastbff/query_executor/query_executor_test.py`).
-Integration tests that assemble a real FastAPI + SQLAlchemy + SQLite app
-live in `integration_tests/`.
 
 ## License
 
