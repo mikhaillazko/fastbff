@@ -6,12 +6,16 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from fastbff import profile
+
 
 @pytest.fixture(scope='module')
 def quickstart(tmp_path_factory):
     readme = Path(__file__).parents[1] / 'README.md'
     section = readme.read_text().split('## Quickstart\n', 1)[1]
     code = section.split('```python\n', 1)[1].split('\n```', 1)[0]
+    fields = section.split('### Calculate fields from other values\n', 1)[1]
+    roster = fields.split('```python\n', 1)[1].split('\n```', 1)[0]
     projection = section.split('## Project one handler into different responses\n', 1)[1]
     routes = projection.split('```python\n', 1)[1].split('\n```', 1)[0]
     example = tmp_path_factory.mktemp('quickstart') / 'example.py'
@@ -19,7 +23,7 @@ def quickstart(tmp_path_factory):
     cards = discovery.split('```python\n', 1)[1].split('\n```', 1)[0]
     profiling = section.split('### Profile a request\n', 1)[1]
     check = profiling.split('```python\n', 1)[1].split('\n```', 1)[0]
-    example.write_text('\n\n'.join((code, routes, cards, check)))
+    example.write_text('\n\n'.join((code, roster, routes, cards, check)))
     return runpy.run_path(str(example))
 
 
@@ -76,3 +80,23 @@ def test_readme_team_summaries(quickstart_client):
     # Assert
     assert response.status_code == 200
     assert response.json() == [{'id': 1}, {'id': 2}, {'id': 3}]
+
+
+def test_readme_rosters_use_only_the_grouped_loader(quickstart, quickstart_client):
+    # Arrange
+    plan = quickstart['rosters'].explain()
+    loader = quickstart['MembersByTeam']
+
+    # Act
+    with profile() as trace:
+        response = quickstart_client.get('/rosters')
+
+    # Assert
+    assert response.status_code == 200
+    assert response.json() == [
+        {'id': 1, 'owner_is_member': True, 'members': [{'id': 10, 'name': 'Ana'}]},
+        {'id': 2, 'owner_is_member': False, 'members': [{'id': 30, 'name': 'Lee'}]},
+        {'id': 3, 'owner_is_member': False, 'members': []},
+    ]
+    assert trace.calls_for(loader) == 1
+    assert quickstart['FetchUsers'] not in {query.query_type for query in plan.queries}

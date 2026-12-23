@@ -5,6 +5,124 @@ review. Each item has a separate local commit. The entry for each decision
 records the reason, the behavior to expect and how it was checked. Follow
 `git log --oneline -- TODO.md` to see the sequence.
 
+## Field composition · 2026-12-24
+
+Branch `feature/field-composition` starts at `master` commit `f429dfd`.
+The baseline passed 264 tests on Python 3.12. Keep reusable annotations
+at the API boundary, batch across the page, and let the existing query
+handlers own authorization and I/O. Use synthetic data for public examples.
+
+- [x] F1 Distinguish a collection returned for one key from a sequence
+  of independent lookups. Cover type discovery, nested rows and missing keys.
+- [x] F2 Let a field read a shared source column without replacing the ID.
+  Preserve alias safety, projection selection and SQL column restrictions.
+- [x] F3 Declare typed calculations over sibling fields and private inputs.
+  Compile dependencies, reject cycles and keep validation independent of
+  declaration order.
+- [x] F4 Exercise the combined design in a FastAPI application. Check the
+  documented example, typing, compatibility matrix and migration behavior.
+- [x] F5 Integrate the test conventions merged into master during development
+  and repeat the final checks.
+- [x] F6 Preserve composite keys when checking the number of input keys.
+
+### Field composition decisions and evidence
+
+#### F1 · One key can return a collection
+
+Use the entity query's value type or the typed resolver mapping to tell
+a group from a list of independent keys. Compare collection nesting so
+a list of lists still reads multiple groups. Keep untyped resolvers on
+the existing path. Missing groups and null keys produce empty lists.
+Typed discovery matches the entire value for one semantic key. Report
+`many_keys` separately from `collection` in the plan. Flatten mapping
+values temporarily for nested resolution and restore their boundaries.
+
+Six regression tests failed on the baseline and passed after the change,
+including on Pydantic 2.0.2 and Python 3.14. The minimum AnyIO version
+also attempted an unavailable Trio backend, so the shared test fixture
+selects asyncio, which the executor uses. All 270 tests passed on Python
+3.12. Ruff and the public typing checks passed with the locked tools.
+
+#### F2 · Shared source columns
+
+`Resolve(..., source='id')` reads a literal key from the original mapping.
+The destination is the ordinary Pydantic validation key. A local field
+can expose the same ID. Inputs used only to look up other values are
+removed before validation, including for models that allow extras.
+Keep P9's rejection of overlapping destination aliases and preserve
+defaults based on original input presence. Snapshot one-shot iterators
+when another field can read them.
+
+The 12 new tests cover mixed prebuilt models and rows, validation aliases,
+private columns, key type checks, query plans and SQL projection. A shared
+key is selected once and can still be filtered and ordered. All 282 tests
+passed on Python 3.12. Ruff and the consumer typing checks passed.
+
+#### F3 · Order local calculations by dependency
+
+`Derive(fn)` binds named parameters to siblings or raw columns. Compile
+the signature, a Pydantic argument validator and a topological ordering
+per response model. Reject cycles and asynchronous or ambiguous signatures
+at registration. Keep I/O in the existing query graph. A calculation runs
+once per row after the relation merge and before final model validation.
+For values that require model defaults or validators, use a computed field.
+Expose the ordered steps and their raw inputs through `explain()`.
+
+Capture private inputs before merged values replace aliases. Snapshot
+iterators shared by calculations and relations. A probe that counted
+missing members originally read an exhausted iterator. Both alias and
+explicit source variants now retain all keys. Test invalid calculations,
+retry, defaults, private inputs, nested models and a shared intermediate.
+All 302 Python 3.12 tests passed. The 20 calculation cases also
+passed with the minimum dependencies and on Python 3.14. Ruff and the
+public typing checks passed.
+
+#### F4 · Combined behavior and packaging
+
+Run the README roster example through FastAPI. It returns a public ID, a
+list of members and a calculation using a private owner ID. A separate
+SQLite example checks a sync endpoint and two independent routers with
+sequential and parallel dispatch. The source selects just the two needed
+columns and limits both batches to authorized IDs. Ordering by a calculated
+field that shadows a SQL column is rejected.
+
+In a local comparison using synthetic data, three reduced profile records
+matched the previous transformer outputs for family members and both
+counts. Each query ran once. The years and premium schedules for two
+populated records and one missing ledger also matched. Sharing the
+intermediate reduced interpolation calls from four to two. These checks
+used the host application's DTOs and domain functions with in-memory
+fixtures. They did not exercise a production database.
+
+The 282- and 302-test interim results used the preceding dependency lock.
+Recreated the 3.13 and 3.14 environments from the current lock and verified
+3.12 against it. Before integrating the newer master tests, 306 tests passed
+on each locked interpreter and the newer dependency stack. The minimum
+stack passed 299 with 7 feature skips. Both archives contained all 42
+package files and both README tests passed against an isolated wheel
+without SQLAlchemy.
+
+#### F5 · Align with the contributor test conventions
+
+Merged master at `52065b5`. Retained its shared README and typing fixtures
+and followed Arrange, Act, Assert in the new cases. All 433 tests passed
+on each locked interpreter (3.12, 3.13 and 3.14) with overall coverage
+between 95.43% and 95.56%. The newer stack passed 433 tests. The minimum
+stack passed 426 and skipped 7 unavailable FastAPI features. The seven
+README checks passed using an isolated wheel with no SQLAlchemy. Ruff and
+both locked and newer consumer type checks passed. Repeated the local
+profile and ledger comparisons with the same results.
+
+#### F6 · Preserve composite keys
+
+A tuple of typed IDs worked as one key on master. The new shape check
+initially treated it as a series of independent keys. Check semantic key
+shape only for loaders declaring a NewType key. Keep composite keys and
+callable resolvers on their established validation paths. The two new
+regressions failed before the fix and passed afterwards. The full suite
+passed 435 tests on 3.12, 3.13, 3.14 and the newer stack. The minimum
+stack passed 428 with the same 7 FastAPI feature skips.
+
 ## Projection planning · 2026-12-23
 
 Branch `projection-planning` starts at `master` commit `45a0e44`, which

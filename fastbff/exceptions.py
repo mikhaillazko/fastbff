@@ -10,7 +10,7 @@ class FastBFFError(Exception):
 
 
 class RegistrationError(FastBFFError):
-    """Raised when a ``@queries`` handler or a ``Resolve`` field cannot be registered."""
+    """Raised when a query handler or response field cannot be registered."""
 
 
 class QueryRegistrationError(RegistrationError):
@@ -23,7 +23,7 @@ class QueryRegistrationError(RegistrationError):
 
 
 class ResolveRegistrationError(RegistrationError):
-    """Raised when a ``Resolve(...)`` field is mis-declared.
+    """Raised when a ``Resolve(...)`` or ``Derive(...)`` field is mis-declared.
 
     Examples: neither/both of ``query_type`` and ``resolver`` supplied, more
     than one ``Resolve`` on a field, or a ``Resolve(QueryType)`` whose target is

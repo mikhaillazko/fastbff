@@ -27,6 +27,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Derive(fn)` computes fields from named siblings and private raw inputs
+  after relation loading. Plans expose dependencies and reject cycles.
+- `Resolve(..., source='id')` lets multiple relations read one source
+  column and keeps its original value available to local fields.
+- Resolve a list of related objects from one key using a list-valued
+  entity query or typed resolver. Plans distinguish the number of input
+  keys from the output shape. Nested relations batch across groups.
 - `FastBFF.explain()` exposes immutable query plans with JSON export and
   reverse dependency lookup.
 - Provider compilation detects conflicting `NewType` IDs on typed raw

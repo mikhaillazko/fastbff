@@ -91,7 +91,13 @@ def project_entry(
     inferred = infer_links(into, columns, candidates)
     render = classify_render(output, inferred=inferred)
     selected = []
+    derived = {step.target.name: step for step in render.derivations.get(into, ())} if render else {}
     for name, info in into.model_fields.items():
+        if name in derived:
+            for arg in derived[name].arguments:
+                if arg.sibling is None and (not columns or arg.name in columns):
+                    selected.append(arg.name)
+            continue
         key = projection_key(into, name, columns)
         if not isinstance(key, str):
             raise QueryRegistrationError(f'{into.__name__}.{name} requires a string validation alias.')

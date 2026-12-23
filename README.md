@@ -167,15 +167,25 @@ Already constructed DTOs skip relation loading. Keep raw input trees finite.
 
 - `Resolve(FetchUsers)` targets a registered entity query. Its only required
   input can be the ID collection. Keys are normalized to the entity key type
-  before collection and lookup. Use a string validation alias when the raw
-  column has a different name. Each resolved field needs its own input
-  key. To return both a raw ID and the resolved object, supply the ID under
-  two keys, for example `owner_id` and `owner`. Resolution replaces only
-  `owner` in the copy that Pydantic validates. A typed source can use the
-  field name in place of its alias when the model allows name validation.
+  before collection and lookup. By default FastBFF reads the field's
+  validation key and replaces the value in a copy of the row. A typed
+  source can use the field name in place of a string validation alias when
+  the model allows name validation.
+- Use `Resolve(FetchUsers, source='owner_id')` to read a raw column and
+  write the resolved value to the field's own validation key. Several fields
+  can read the same column. Declare `owner_id` on the view to expose it.
+  Otherwise a lookup-only column is removed before validation, even with
+  `extra='allow'`. Each resolved field needs a distinct validation key.
 - A missing scalar key produces `None`. Use an optional field to accept it.
   Collection fields keep order and duplicates, skipping null and absent
   keys. An omitted field with a default keeps that default.
+- For a field of type `list[Member]`, a loader returning one `Member`
+  per key reads a collection of keys. A loader declared as
+  `EntityQuery[HouseholdId, list[Member]]` reads one household key and
+  returns the entire group. A missing group or null key produces `[]`.
+  A field of type `list[list[Member]]` reads multiple household keys and
+  keeps the groups separate. The same rules apply to resolvers with a
+  typed mapping return. Untyped resolvers keep the one-key-per-item behavior.
 - `Resolve(resolver=fn)` accepts a sync or async callable. Its first
   positional argument is the frozenset of keys. It returns a mapping from
   those keys to values. Use this form to supply extra inputs such as a
@@ -196,6 +206,65 @@ class FilteredTeam(BaseModel):
 
 The call inside `even_owners` is dynamic. Include `FetchUsers` explicitly
 in the route's provider along with the page query that uses `FilteredTeam`.
+
+### Calculate fields from other values
+
+`Derive(fn)` runs a synchronous calculation once per mapping row. The
+function's named parameters declare its inputs. A parameter matching a
+field name reads that field after relation loading, including a result
+from another calculation. Other parameters read raw columns by name.
+Projections select those columns and remove private inputs before response
+validation. An omitted argument can use a default on the function.
+
+FastBFF orders calculations by dependency and rejects cycles when building
+the provider. A shared intermediate can use `Field(exclude=True)` to stay
+out of the response. `explain()` shows the calculation order and prefixes
+raw inputs with `row.`.
+
+Pydantic validates typed function arguments. The response model's defaults,
+field validators and model validators run afterwards. Use `@computed_field`
+when a property needs the final validated instance. Keep calculations
+short and free of side effects. Put I/O in a query or batch resolver.
+
+This example extends the quickstart. A team keeps its ID and uses the
+same column to fetch its members. The calculation reads the raw owner ID
+and the resolved members. It can appear before `members` in the class.
+
+```python
+from fastbff import Derive
+
+
+class MembersByTeam(EntityQuery[int, list[User]]):
+    ids: frozenset[int]
+
+
+@bff.queries
+async def load_members(query: MembersByTeam) -> dict[int, list[User]]:
+    groups = {1: [User(id=10, name='Ana')], 2: [User(id=30, name='Lee')]}
+    return {key: groups[key] for key in query.ids if key in groups}
+
+
+def includes_owner(owner: int, members: list[User]) -> bool:
+    return any(user.id == owner for user in members)
+
+
+class Roster(BaseModel, extra='forbid'):
+    id: int
+    owner_is_member: Annotated[bool, Derive(includes_owner)]
+    members: Annotated[list[User], Resolve(MembersByTeam, source='id')]
+
+
+rosters = bff.project(FetchTeams, into=Roster)
+
+
+@api.get('/rosters')
+async def team_rosters(ex: Annotated[QueryExecutor, Depends(rosters.provider)]) -> list[Roster]:
+    return await rosters.fetch(ex, FetchTeams())
+```
+
+The three rows use one `MembersByTeam` call. Team 3 has no group, so
+its response is `{"id": 3, "owner_is_member": false, "members": []}`.
+The original owner loader is outside this view's plan.
 
 ## Project one handler into different responses
 
