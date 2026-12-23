@@ -176,6 +176,13 @@ Already constructed DTOs skip relation loading. Keep raw input trees finite.
 - A missing scalar key produces `None`. Use an optional field to accept it.
   Collection fields keep order and duplicates, skipping null and absent
   keys. An omitted field with a default keeps that default.
+- For a field of type `list[Member]`, a loader returning one `Member`
+  per key reads a collection of keys. A loader declared as
+  `EntityQuery[HouseholdId, list[Member]]` reads one household key and
+  returns the entire group. A missing group or null key produces `[]`.
+  A field of type `list[list[Member]]` reads multiple household keys and
+  keeps the groups separate. The same rules apply to resolvers with a
+  typed mapping return. Untyped resolvers keep the one-key-per-item behavior.
 - `Resolve(resolver=fn)` accepts a sync or async callable. Its first
   positional argument is the frozenset of keys. It returns a mapping from
   those keys to values. Use this form to supply extra inputs such as a

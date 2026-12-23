@@ -12,7 +12,7 @@ The baseline passed 264 tests on Python 3.12. Keep reusable annotations
 at the API boundary, batch across the page, and let the existing query
 handlers own authorization and I/O. Use synthetic data for public examples.
 
-- [ ] F1 Distinguish a collection returned for one key from a sequence
+- [x] F1 Distinguish a collection returned for one key from a sequence
   of independent lookups. Cover type discovery, nested rows and missing keys.
 - [ ] F2 Let a field read a shared source column without replacing the ID.
   Preserve alias safety, projection selection and SQL column restrictions.
@@ -23,6 +23,22 @@ handlers own authorization and I/O. Use synthetic data for public examples.
   documented example, typing, compatibility matrix and migration behavior.
 
 ### Field composition decisions and evidence
+
+#### F1 · One key can return a collection
+
+Use the entity query's value type or the typed resolver mapping to tell
+a group from a list of independent keys. Compare collection nesting so
+a list of lists still reads multiple groups. Keep untyped resolvers on
+the existing path. Missing groups and null keys produce empty lists.
+Typed discovery matches the entire value for one semantic key. Report
+`many_keys` separately from `collection` in the plan. Flatten mapping
+values temporarily for nested resolution and restore their boundaries.
+
+Six regression tests failed on the baseline and passed after the change,
+including on Pydantic 2.0.2 and Python 3.14. The minimum AnyIO version
+also attempted an unavailable Trio backend, so the shared test fixture
+selects asyncio, which the executor uses. All 270 tests passed on Python
+3.12. Ruff and the public typing checks passed with the locked tools.
 
 ## Projection planning · 2026-12-23
 

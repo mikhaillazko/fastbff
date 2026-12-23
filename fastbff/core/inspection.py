@@ -35,15 +35,17 @@ class PlanField:
     nested: type | None = None
     batch_fields: tuple[str, ...] = ()
     inferred: bool = False
+    many_keys: bool | None = None
 
     def __str__(self) -> str:
         target = self.query_type or self.nested
         label = target.__name__ if target else str(self.resolver)
         source = f' from {self.source}' if self.source != self.field else ''
         many = '[]' if self.collection else ''
+        grouped = ' [one key]' if self.collection and self.many_keys is False else ''
         batch = f' [batch {", ".join(self.batch_fields)}]' if len(self.batch_fields) > 1 else ''
         inferred = ' [inferred]' if self.inferred else ''
-        return f'{self.model.__name__}.{self.field}{many}{source} -> {label}{inferred}{batch}'
+        return f'{self.model.__name__}.{self.field}{many}{source} -> {label}{grouped}{inferred}{batch}'
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,6 +145,7 @@ def describe_plan(plan: ExecutionPlan, roots: frozenset[type]) -> QueryPlan:
                                 resolver=resolver,
                                 batch_fields=batches[item.name],
                                 inferred=item.inferred,
+                                many_keys=item.many_keys,
                             )
                         )
         limit = entry.entity.max_batch_size if entry.entity else None

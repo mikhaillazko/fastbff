@@ -38,6 +38,14 @@ class People(EntityQuery[int, Person]):
     ids: frozenset[int]
 
 
+class Members(EntityQuery[int, list[Person]]):
+    ids: frozenset[int]
+
+
+class Membership(BaseModel):
+    members: Annotated[list[Person], Resolve(Members)]
+
+
 class Team(BaseModel):
     owner: Annotated[Person | None, Resolve(People)]
 
@@ -93,6 +101,7 @@ async def check_fetch(ex: QueryExecutor, mock: QueryExecutorMock) -> None:
     assert_type(await people(query), dict[int, Person])
     assert_type(teams(), list[TeamRow])
     assert_type(await ex.fetch(query), dict[int, Person])
+    assert_type(await ex.fetch(Members(ids=frozenset({1}))), dict[int, list[Person]])
     assert_type(await ex.fetch(Teams()), list[Team])
     assert_type(await mock.fetch(Teams()), list[Team])
     assert_type(QueryExecutorMock.create(app.query_annotations, strict=True), QueryExecutorMock)

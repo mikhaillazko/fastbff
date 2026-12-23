@@ -72,7 +72,10 @@ def infer_links(
         many, target = _field_target(info.annotation)
         column = columns[key]
         label = f'{model.__name__}.{name} from {key!r}'
-        if (many and isinstance(_unwrap(column), NewType)) or (not many and isinstance(element_type(column), NewType)):
+        if many and isinstance(_unwrap(column), NewType):
+            # One semantic ID can address a complete list, e.g. a household.
+            many, target = False, _unwrap(info.annotation)
+        if not many and isinstance(element_type(column), NewType):
             raise ResolveRegistrationError(f'{label} must agree on a single key or a collection of keys.')
         source = element_type(column) if many else _unwrap(column)
         if source is target or target is Any:
@@ -92,7 +95,7 @@ def infer_links(
         matches = [
             item.query_type
             for item in available
-            if _unwrap(item.entity_key_type) is source and _unwrap(item.entity_value_type) is target
+            if _unwrap(item.entity_key_type) is source and _unwrap(item.entity_value_type) == target
         ]
         if len(matches) != 1:
             found = ', '.join(sorted(query.__name__ for query in matches)) or 'none'
@@ -109,11 +112,13 @@ def infer_links(
 def validate_keys(render: RenderPlan, raw_type: Any, queries: Mapping[type, QueryAnnotation]) -> None:
     """Check each DTO and raw row pair once, including recursive mappings."""
     row = _unwrap(raw_type)
-    if render.kind in ('list', 'mapping'):
+    if render.kind in ('list', 'mapping', 'mapping_list'):
         args = get_args(row)
         if not args:
             return
         row = _unwrap(args[-1])
+        if render.kind == 'mapping_list':
+            row = element_type(row)
 
     todo = [(render.root, row)]
     seen = set()
@@ -128,10 +133,18 @@ def validate_keys(render: RenderPlan, raw_type: Any, queries: Mapping[type, Quer
             if key not in columns:
                 continue
             column = columns[key]
-            source = element_type(column) if field.is_collection else _unwrap(column)
             if isinstance(field, NestedField):
+                source = element_type(column) if field.is_collection else _unwrap(column)
                 todo.append((field.model, source))
                 continue
+            if (field.many_keys and isinstance(_unwrap(column), NewType)) or (
+                not field.many_keys and isinstance(element_type(column), NewType)
+            ):
+                raise ResolveRegistrationError(
+                    f'{model.__name__}.{field.name} and {row.__name__}.{key} must agree on a single key '
+                    'or a collection of keys.'
+                )
+            source = element_type(column) if field.many_keys else _unwrap(column)
             target = field.resolve.query_type
             if target is None or not isinstance(source, NewType):
                 continue

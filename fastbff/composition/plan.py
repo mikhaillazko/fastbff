@@ -24,6 +24,7 @@ from pydantic import BaseModel
 from pydantic import PydanticUndefinedAnnotation
 
 from fastbff.core.query import EntityQuery
+from fastbff.core.reflection import callable_hints
 from fastbff.exceptions import ResolveRegistrationError
 
 type Model = type[BaseModel]
@@ -77,6 +78,11 @@ class FieldPlan:
 class ResolveField(FieldPlan):
     resolve: Resolve
     inferred: bool = False
+    grouped: bool = field(default=False, kw_only=True)
+
+    @property
+    def many_keys(self) -> bool:
+        return self.is_collection and not self.grouped
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,6 +202,34 @@ def _field_target(annotation: Any) -> tuple[bool, Any]:
     return False, core
 
 
+def _grouped(marker: Resolve, item: Any) -> bool:
+    """A list field consumes one key if each lookup already returns that list.
+
+    Compare collection nesting rather than concrete DTOs. A callable may
+    supply raw rows for validation, and list[list[T]] can select many groups.
+    Untyped resolvers retain the original one-key-per-item convention.
+    """
+    if marker.resolver is not None:
+        try:
+            output = callable_hints(marker.resolver).get('return')
+        except (NameError, TypeError) as exc:
+            raise ResolveRegistrationError(f'Cannot resolve annotations of {marker}. {exc}') from exc
+    else:
+        output = getattr(marker.query_type, '__query_return_type__', None)
+    output = _unwrap(output)
+    origin, args = get_origin(output), get_args(output)
+    if not isinstance(origin, type) or not issubclass(origin, Mapping) or len(args) != 2:
+        return False
+    value = args[1]
+    while True:
+        group, value = _field_target(value)
+        if not group:
+            return False
+        nested, item = _field_target(item)
+        if not nested:
+            return True
+
+
 def prepare_model(model: Model) -> None:
     try:
         # A no-op for complete models. Forward references may have been
@@ -225,11 +259,19 @@ def _inspect_fields(model: Model, inferred: Mapping[str, type] | None) -> Iterat
                 raise ResolveRegistrationError(f'Cannot resolve {model.__name__}.{name}. {exc}') from exc
         source = _input_alias(model, name)
         alias = source if isinstance(source, str) else None
-        if resolves:
-            yield ResolveField(name, alias, collection, not info.is_required(), resolves[0], by_name=by_name)
-        elif inferred and name in inferred:
+        marker = resolves[0] if resolves else None
+        if marker is None and inferred and name in inferred:
+            marker = Resolve(inferred[name])
+        if marker is not None:
             yield ResolveField(
-                name, alias, collection, not info.is_required(), Resolve(inferred[name]), inferred=True, by_name=by_name
+                name,
+                alias,
+                collection,
+                not info.is_required(),
+                marker,
+                inferred=not resolves,
+                grouped=collection and _grouped(marker, core),
+                by_name=by_name,
             )
         elif isinstance(core, type) and issubclass(core, BaseModel):
             yield NestedField(name, alias, collection, not info.is_required(), core, by_name=by_name)
@@ -245,6 +287,9 @@ def model_shape(target: Any) -> tuple[str, Model] | None:
         if not args:
             return None
         target = _unwrap(args[-1])
+        if kind == 'mapping' and get_origin(target) is list and get_args(target):
+            kind = 'mapping_list'
+            target = _unwrap(get_args(target)[0])
     if not isinstance(target, type) or not issubclass(target, BaseModel):
         return None
     return kind, target

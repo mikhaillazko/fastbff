@@ -121,7 +121,7 @@ def _collect(
     ids: set[Any] = set()
     for row in rows:
         raw = row.get(field.key(row))
-        if field.is_collection:
+        if field.many_keys:
             if raw is not None and not _is_key_iterable(raw):
                 raise ResolveError(f'{field.name} requires a collection of relation keys.')
             # Materialize once so a generator survives both collection and merge.
@@ -177,8 +177,10 @@ async def _render_resolve(
     columns = {}
     for field in fields:
         keys = inputs[field.name]
-        if field.is_collection:
+        if field.many_keys:
             columns[field.name] = [[result[k] for k in items if k in result] for items in keys]
+        elif field.is_collection:
+            columns[field.name] = [result[key] if key is not None and key in result else [] for key in keys]
         else:
             columns[field.name] = [result.get(key) if key is not None else None for key in keys]
     return columns
@@ -195,18 +197,30 @@ async def _render_nested(
     values = [row.get(field.key(row)) for row in rows]
     if not field.is_collection:
         return await _merge(plan, field.model, values, executor, paths)
+    return await _render_collections(plan, field.model, field.name, values, executor, paths)
+
+
+async def _render_collections(
+    plan: RenderPlan,
+    model: type[BaseModel],
+    name: str,
+    values: list[Any],
+    executor: ResolutionContext,
+    paths: list[Ancestors],
+) -> list[Any]:
+    """Batch nested rows across parents or across the values of a keyed result."""
     flat = []
     spans = []
     child_paths: list[Ancestors] = []
     for value, path in zip(values, paths, strict=True):
         if value is not None and not _is_key_iterable(value):
-            raise ResolveError(f'{field.name} requires a collection of nested rows.')
+            raise ResolveError(f'{name} requires a collection of nested rows.')
         start = len(flat)
         if value is not None:
             flat.extend(value)
         spans.append((start, len(flat)))
         child_paths.extend([path] * (len(flat) - start))
-    rendered = await _merge(plan, field.model, flat, executor, child_paths)
+    rendered = await _merge(plan, model, flat, executor, child_paths)
     return [None if value is None else rendered[start:end] for value, (start, end) in zip(values, spans, strict=True)]
 
 
@@ -219,9 +233,15 @@ async def apply_render(result: Any, plan: RenderPlan, executor: ResolutionContex
         if isinstance(result, (str, bytes, Mapping)) or not isinstance(result, Iterable):
             return result  # Let the output adapter report a shape mismatch.
         return await _merge(plan, model_cls, list(result), executor)
-    if kind == 'mapping':
+    if kind in ('mapping', 'mapping_list'):
         if not isinstance(result, Mapping):
             return result
-        values = await _merge(plan, model_cls, list(result.values()), executor)
+        values = list(result.values())
+        if kind == 'mapping_list':
+            values = await _render_collections(
+                plan, model_cls, model_cls.__name__, values, executor, [frozenset()] * len(values)
+            )
+        else:
+            values = await _merge(plan, model_cls, values, executor)
         return dict(zip(result, values, strict=True))
     return (await _merge(plan, model_cls, [result], executor))[0]
