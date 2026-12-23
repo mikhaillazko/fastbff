@@ -1,8 +1,9 @@
 """Verify the executed SQL, the resulting DTOs and the actual loader work together."""
 
-import asyncio
 import runpy
 from dataclasses import FrozenInstanceError
+from dataclasses import dataclass
+from dataclasses import field
 from pathlib import Path
 from typing import Annotated
 from typing import NewType
@@ -28,6 +29,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from fastbff import EntityQuery
+from fastbff import ExecutionProfile
 from fastbff import Query
 from fastbff import QueryExecutor
 from fastbff import QueryRegistrationError
@@ -67,7 +69,22 @@ class Detail(Summary):
     reviewer: str = Field(validation_alias='reviewer_id')
 
 
-def test_source_applies_authorization_and_page_operations_before_loading_relations(app, request):
+@dataclass
+class _SourceCalls:
+    statements: list[str] = field(default_factory=list)
+    selections: list[SourceSelection] = field(default_factory=list)
+    batches: list[frozenset[UserId]] = field(default_factory=list)
+    first_pages: list[list[Summary]] = field(default_factory=list)
+    profiles: list[ExecutionProfile] = field(default_factory=list)
+
+
+@pytest.fixture()
+def source_calls() -> _SourceCalls:
+    return _SourceCalls()
+
+
+@pytest.fixture()
+def team_views(app, request, source_calls):
     engine = create_engine('sqlite://', connect_args={'check_same_thread': False}, poolclass=StaticPool)
     request.addfinalizer(engine.dispose)
     teams = Table(
@@ -98,18 +115,16 @@ def test_source_applies_authorization_and_page_operations_before_loading_relatio
             ],
         )
 
-    statements, inputs, batches = [], [], []
-
     @event.listens_for(engine, 'before_cursor_execute')
     def record(conn, cursor, statement, params, ctx, many):
-        statements.append(statement)
+        source_calls.statements.append(statement)
 
     def current_tenant(x_tenant: Annotated[int, Header()]):
         return x_tenant
 
     @app.queries
     def read(q: ReadTeams, selection: SourceSelection, tenant: Annotated[int, Depends(current_tenant)]) -> list[Row]:
-        inputs.append(selection)
+        source_calls.selections.append(selection)
         statement = select_page(
             teams,
             selection,
@@ -124,23 +139,42 @@ def test_source_applies_authorization_and_page_operations_before_loading_relatio
 
     @app.queries
     async def users(q: Directory) -> dict[UserId, str]:
-        batches.append(q.ids)
+        source_calls.batches.append(q.ids)
         return {key: f'user-{key}' for key in q.ids}
 
     summary = app.project(ReadTeams, into=Summary)
     detail = app.project(ReadTeams, into=Detail, via=(Directory,))
-    (root,) = summary.explain().queries
-    assert root.selection_parameter == 'selection' and root.handler.dependencies == ('tenant',)
-    assert not root.handler.uses_executor and 'SourceSelection' in str(summary.explain())
+    return summary, detail
+
+
+def test_summary_plan_distinguishes_source_selection_from_dependencies(team_views):
+    # Arrange
+    summary, _ = team_views
+
+    # Act
+    plan = summary.explain()
+
+    # Assert
+    (root,) = plan.queries
+    assert root.selection_parameter == 'selection'
+    assert root.handler.dependencies == ('tenant',)
+    assert not root.handler.uses_executor
+    assert 'SourceSelection' in str(plan)
+
+
+@pytest.fixture()
+def team_api(app, team_views, source_calls):
+    summary, detail = team_views
     api = FastAPI()
 
     @api.get('/summary')
     async def summaries(ex: Annotated[QueryExecutor, Depends(summary.provider)]):
         with profile() as trace:
             first = await summary.fetch(ex, ReadTeams())
-            assert first == await summary.fetch(ex, ReadTeams())
+            cached = await summary.fetch(ex, ReadTeams())
             second = await summary.fetch(ex, ReadTeams(offset=2))
-        assert trace.calls_for(Directory) == 0 and trace.calls_for(ReadTeams) == 2
+        source_calls.first_pages.extend([first, cached])
+        source_calls.profiles.append(trace)
         return first + second
 
     @api.get('/detail')
@@ -151,38 +185,107 @@ def test_source_applies_authorization_and_page_operations_before_loading_relatio
     async def raw(ex: Annotated[QueryExecutor, Depends(app.executor_for(ReadTeams))]):
         return await ex.fetch(ReadTeams())
 
-    for path in api.openapi()['paths'].values():
+    return api
+
+
+def test_team_routes_only_expose_the_tenant_header(team_api):
+    # Arrange
+    expected_paths = {'/summary', '/detail', '/raw'}
+
+    # Act
+    paths = team_api.openapi()['paths']
+
+    # Assert
+    assert set(paths) == expected_paths
+    for path in paths.values():
         assert [p['name'] for p in path['get']['parameters']] == ['x-tenant']
-    with TestClient(api) as client:
-        assert client.get('/summary').status_code == 422
-        assert not statements
-        assert client.get('/summary', headers={'X-Tenant': '1'}).json() == [{'id': i} for i in [2, 3, 4, 1]]
-        assert not batches
-        assert client.get('/detail', headers={'X-Tenant': '1'}).json() == [
-            {'id': 3, 'owner': 'user-3', 'reviewer': 'user-4'},
-            {'id': 4, 'owner': 'user-4', 'reviewer': 'user-5'},
-        ]
-        assert client.get('/raw', headers={'X-Tenant': '2'}).json() == [
-            {'id': 6, 'owner_id': 6, 'reviewer_id': 7, 'region': 'east', 'score': 90}
-        ]
-    assert batches == [{3, 4, 5}]
-    assert inputs == [
+
+
+def test_missing_tenant_rejects_the_request_before_sql(team_api, source_calls):
+    # Arrange
+    path = '/summary'
+
+    # Act
+    with TestClient(team_api) as client:
+        response = client.get(path)
+
+    # Assert
+    assert response.status_code == 422
+    assert source_calls.statements == []
+
+
+def test_summary_reuses_the_first_page_without_loading_relations(team_api, source_calls):
+    # Arrange
+    headers = {'X-Tenant': '1'}
+
+    # Act
+    with TestClient(team_api) as client:
+        response = client.get('/summary', headers=headers)
+
+    # Assert
+    assert response.status_code == 200
+    assert response.json() == [{'id': i} for i in [2, 3, 4, 1]]
+    first, cached = source_calls.first_pages
+    assert first == cached
+    (trace,) = source_calls.profiles
+    assert trace.calls_for(Directory) == 0
+    assert trace.calls_for(ReadTeams) == 2
+    assert source_calls.batches == []
+    assert len(source_calls.statements) == 2
+    assert all('owner_id' not in sql and 'reviewer_id' not in sql for sql in source_calls.statements)
+
+
+def test_detail_loads_relations_only_for_the_authorized_page(team_api, source_calls):
+    # Arrange
+    headers = {'X-Tenant': '1'}
+
+    # Act
+    with TestClient(team_api) as client:
+        response = client.get('/detail', headers=headers)
+
+    # Assert
+    assert response.status_code == 200
+    assert response.json() == [
+        {'id': 3, 'owner': 'user-3', 'reviewer': 'user-4'},
+        {'id': 4, 'owner': 'user-4', 'reviewer': 'user-5'},
+    ]
+    assert source_calls.batches == [{3, 4, 5}]
+    (sql,) = source_calls.statements
+    assert 'owner_id' in sql
+    assert 'reviewer_id' in sql
+    assert 'score' not in sql.split('FROM')[0]
+
+
+def test_source_selection_and_tenant_filters_stay_local_to_each_request(team_api, source_calls):
+    # Arrange
+    first_tenant = {'X-Tenant': '1'}
+    second_tenant = {'X-Tenant': '2'}
+
+    # Act
+    with TestClient(team_api) as client:
+        summary = client.get('/summary', headers=first_tenant)
+        detail = client.get('/detail', headers=first_tenant)
+        raw = client.get('/raw', headers=second_tenant)
+
+    # Assert
+    assert summary.status_code == detail.status_code == raw.status_code == 200
+    assert raw.json() == [{'id': 6, 'owner_id': 6, 'reviewer_id': 7, 'region': 'east', 'score': 90}]
+    assert source_calls.batches == [{3, 4, 5}]
+    assert source_calls.selections == [
         SourceSelection(('id',)),
         SourceSelection(('id',)),
         SourceSelection(('id', 'owner_id', 'reviewer_id'), frozenset({'owner', 'reviewer'})),
         SourceSelection(),
     ]
-    assert len(statements) == 4
-    for sql in statements:
+    assert len(source_calls.statements) == 4
+    for sql in source_calls.statements:
         assert 'secret' not in sql and 'east' not in sql
         assert 'WHERE teams.region =' in sql and 'teams.tenant =' in sql
         assert 'ORDER BY teams.score DESC, teams.id ASC' in sql and 'LIMIT' in sql and 'OFFSET' in sql
-    assert all('owner_id' not in sql and 'reviewer_id' not in sql for sql in statements[:2])
-    assert 'owner_id' in statements[2] and 'reviewer_id' in statements[2]
-    assert 'score' not in statements[2].split('FROM')[0]
 
 
-def test_source_selection_works_without_a_query_parameter_or_fastapi(app):
+@pytest.fixture()
+def parameterless_inputs(app):
     inputs = []
 
     @app.queries(ReadTeams)
@@ -190,56 +293,122 @@ def test_source_selection_works_without_a_query_parameter_or_fastapi(app):
         inputs.append(selection)
         return [{'id': 42}]
 
-    async def run():
-        assert await QueryExecutor.create(app.query_annotations).fetch(ReadTeams()) == [{'id': 42}]
-        view = app.project(ReadTeams, into=Summary)
-        assert await view.fetch(view.provider(), ReadTeams()) == [Summary(id=42)]
+    return inputs
 
-    asyncio.run(run())
-    assert inputs == [SourceSelection(), SourceSelection(('id',))]
+
+@pytest.mark.anyio
+async def test_source_selection_works_without_a_query_parameter_or_fastapi(app, parameterless_inputs):
+    # Arrange
+    standalone = QueryExecutor.create(app.query_annotations)
+    view = app.project(ReadTeams, into=Summary)
+    executor = view.provider()
+
+    # Act
+    raw = await standalone.fetch(ReadTeams())
+    projected = await view.fetch(executor, ReadTeams())
+
+    # Assert
+    assert raw == [{'id': 42}]
+    assert projected == [Summary(id=42)]
+    assert parameterless_inputs == [SourceSelection(), SourceSelection(('id',))]
+
+
+@pytest.mark.anyio
+async def test_injected_source_selection_is_frozen(app, parameterless_inputs):
+    # Arrange
+    view = app.project(ReadTeams, into=Summary)
+    await view.fetch(view.provider(), ReadTeams())
+    (selection,) = parameterless_inputs
+
+    # Act
     with pytest.raises(FrozenInstanceError):
-        inputs[1].columns = ('extra',)
+        selection.columns = ('extra',)
+
+    # Assert
+    assert selection.columns == ('id',)
 
 
-def test_model_defaults_and_computed_fields_are_local_even_when_the_table_has_a_matching_name(app):
-    class Ranked(Summary):
-        label: str = 'team'
+class _Ranked(Summary):
+    label: str = 'team'
 
-        @computed_field
-        @property
-        def score(self) -> int:
-            return -self.id
+    @computed_field
+    @property
+    def score(self) -> int:
+        return -self.id
 
-    teams = Table('teams', MetaData(), Column('id', Integer), Column('score', Integer))
+
+@pytest.fixture()
+def ranked_inputs(app):
+    inputs = []
 
     @app.queries(ReadTeams)
     async def source(selection: SourceSelection) -> list[Row]:
-        assert selection == SourceSelection(('id',), frozenset({'score'}))
-        with pytest.raises(SourceSelectionError, match='local source column'):
-            select_page(teams, selection, columns=('id', 'score'), order_by=('score',), limit=1)
+        inputs.append(selection)
         return [{'id': 42}]
 
-    view = app.project(ReadTeams, into=Ranked)
-    (result,) = asyncio.run(view.fetch(view.provider(), ReadTeams()))
+    return inputs
+
+
+@pytest.mark.anyio
+async def test_model_defaults_and_computed_fields_are_local(app, ranked_inputs):
+    # Arrange
+    view = app.project(ReadTeams, into=_Ranked)
+    executor = view.provider()
+
+    # Act
+    (result,) = await view.fetch(executor, ReadTeams())
+
+    # Assert
+    assert ranked_inputs == [SourceSelection(('id',), frozenset({'score'}))]
     assert result.model_dump() == {'id': 42, 'label': 'team', 'score': -42}
 
 
-def test_duplicate_or_conflicting_selection_inputs_are_rejected(app):
-    with pytest.raises(QueryRegistrationError, match='multiple SourceSelection'):
+@pytest.mark.anyio
+async def test_computed_field_cannot_order_a_matching_table_column(app, ranked_inputs):
+    # Arrange
+    teams = Table('teams', MetaData(), Column('id', Integer), Column('score', Integer))
+    view = app.project(ReadTeams, into=_Ranked)
+    await view.fetch(view.provider(), ReadTeams())
+    (selection,) = ranked_inputs
 
-        @app.queries(ReadTeams)
-        def duplicate(a: SourceSelection, b: SourceSelection) -> list[Row]:
-            return []
+    # Act
+    with pytest.raises(SourceSelectionError) as exc_info:
+        select_page(teams, selection, columns=('id', 'score'), order_by=('score',), limit=1)
 
+    # Assert
+    exc_info.match('local source column')
+
+
+def test_duplicate_selection_inputs_are_rejected(app):
+    # Arrange
+    def duplicate(a: SourceSelection, b: SourceSelection) -> list[Row]:
+        return []
+
+    # Act
+    with pytest.raises(QueryRegistrationError) as exc_info:
+        app.queries(ReadTeams)(duplicate)
+
+    # Assert
+    exc_info.match('multiple SourceSelection')
+
+
+def test_selection_cannot_also_be_a_dependency(app):
+    # Arrange
     @app.queries(ReadTeams)
     def conflict(value: Annotated[SourceSelection, Depends(SourceSelection)]) -> list[Row]:
         return []
 
-    with pytest.raises(QueryRegistrationError, match='both a SourceSelection and a dependency'):
+    # Act
+    with pytest.raises(QueryRegistrationError) as exc_info:
         app.project(ReadTeams, into=Summary)
 
+    # Assert
+    exc_info.match('both a SourceSelection and a dependency')
 
-def test_readme_page_example_runs_against_sqlite(tmp_path, request):
+
+@pytest.mark.anyio
+async def test_readme_page_example_runs_against_sqlite(tmp_path, request):
+    # Arrange
     readme = (Path(__file__).parents[1] / 'README.md').read_text()
     sections = (
         '## Quickstart',
@@ -258,5 +427,10 @@ def test_readme_page_example_runs_against_sqlite(tmp_path, request):
         conn.execute(teams.insert(), [{'id': i, 'owner_id': 10, 'region': 'west'} for i in range(24)])
     view = module['team_pages'](teams, sessionmaker(engine))
     query = module['BrowseTeams'](region='west', offset=1)
-    page = asyncio.run(view.fetch(view.provider(), query))
+    executor = view.provider()
+
+    # Act
+    page = await view.fetch(executor, query)
+
+    # Assert
     assert [row.id for row in page] == list(range(1, 21))
