@@ -99,6 +99,8 @@ async def check_fetch(ex: QueryExecutor, mock: QueryExecutorMock) -> None:
     assert_type(app.executor_for(Teams)(), QueryExecutor)
     detail = app.project(Teams, into=Summary)
     assert_type(detail, Projection[Teams, list[Summary]])
+    mock.stub_projection(detail, [Summary(owner=1)])
+    mock.stub_projection(app.project(First, into=Team), None)
     assert_type(await detail.fetch(ex, Teams()), list[Summary])
     assert_type(await app.project(Rows, into=Summary).fetch(ex, Rows()), list[Summary])
     assert_type(await app.project(First, into=Team).fetch(ex, First()), Team | None)

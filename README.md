@@ -240,7 +240,9 @@ Pass the matching executor to `view.fetch` or `view.fetch_sync`. Ordinary
 `executor.fetch` keeps the source query's original result type on regular
 providers. Each view has its own request cache. Registering the same view
 again reuses its provider. Use `mock.stub_projection(summary, results)` to
-stub a single view independently of `mock.stub_query`.
+stub a single view independently of `mock.stub_query`. Pass the complete
+response. The mock validates its shape when installing the stub and runs
+no source or relation handlers.
 
 ### Discover one-hop relations
 

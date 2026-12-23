@@ -11,6 +11,7 @@ from typing import get_origin
 
 from pydantic import BaseModel
 from pydantic import RootModel
+from pydantic import TypeAdapter
 
 from fastbff.composition.plan import _unwrap
 from fastbff.composition.plan import classify_render
@@ -40,6 +41,11 @@ class Projection[Source: Query, Result]:
     _view: View
     _providers: 'Providers'
     _roots: frozenset[type]
+
+    @property
+    def _output_adapter(self) -> TypeAdapter[Result]:
+        """Stubs share the compiled result contract, including its exact shape."""
+        return self._providers.plan.queries[self.source].output_adapter
 
     @property
     def provider(self) -> Callable[..., QueryExecutor]:

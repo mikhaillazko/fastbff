@@ -29,7 +29,7 @@ class QueryExecutorMock(QueryExecutor):
     def __init__(self, *, strict: bool = False) -> None:
         super().__init__()
         self.strict = strict
-        self._query_stubs: dict[type | View, Any] = {}
+        self._query_stubs: dict[tuple[type, View | None], Any] = {}
 
     @classmethod
     def create(
@@ -54,16 +54,17 @@ class QueryExecutorMock(QueryExecutor):
 
     def stub_query[T](self, query_type: type[Query[T]], return_value: T) -> None:
         """Replace a stub between fetches, invalidating rendered parents too."""
-        self._query_stubs[query_type] = return_value
+        self._query_stubs[query_type, None] = return_value
         self._cache = QueryCache()
 
     def stub_projection[Q: Query, T](self, projection: Projection[Q, T], return_value: T) -> None:
-        """Stub a single compiled view, independently of other output shapes."""
-        self._query_stubs[projection._view] = return_value
+        """Validate a complete result for one source and view without invoking loaders."""
+        result = projection._output_adapter.validate_python(return_value)
+        self._query_stubs[projection.source, projection._view] = result
         self._cache = QueryCache()
 
     async def _execute(self, query_obj: Query, view: View | None) -> Any:
-        result = self._query_stubs.get(view or type(query_obj), MISSING)
+        result = self._query_stubs.get((type(query_obj), view), MISSING)
         if result is not MISSING:
             return result
         if self.strict:

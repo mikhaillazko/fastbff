@@ -39,6 +39,7 @@ Each step gets its own commit with its tests and a decision record here.
   relation keys and reject unsafe operations on derived fields.
 - [x] P8 Preserve per-field minimum lengths when planning sibling batches.
 - [x] P9 Prevent conflicting writes to one raw column during relation loading.
+- [x] P10 Enforce the compiled source and result type for projection stubs.
 
 Run focused regressions and the full locked suite as each step lands.
 Finish with lint, formatting, consumer typing, compatibility checks on
@@ -183,6 +184,20 @@ selection, inference, rendering and plan inspection agree on the key.
 Verified conflicts, missing aliases, local fields, nested models and
 name fallback. All 264 tests passed on Python 3.12. All 25 focused
 checks passed on the minimum stack.
+
+#### P10 · Projection mock contracts
+
+An intentionally invalid typing probe showed that a mock could accept
+a single DTO where a projected page promised a list. Reuse the compiled
+`TypeAdapter[Result]` when installing a stub. This keeps the result type
+invariant and validates the complete response without running loaders.
+Key stubs by source type and view. A wrong source cannot consume a stub,
+and failed validation preserves an existing stub.
+
+Both ty environments rejected the four negative examples for an invalid
+source, wrong query, wrong fetch result and wrong stub shape. Valid list
+and optional stubs type-check. All 264 tests passed on Python 3.12 and
+the 13 focused tests passed on the minimum stack.
 
 ## Progress
 

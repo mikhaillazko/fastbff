@@ -232,8 +232,12 @@ def test_strict_mock_isolates_views_and_the_original_query(app):
     mock = QueryExecutorMock(strict=True)
     mock.stub_query(_Rows, [])
     mock.stub_projection(view, [_Summary(id=42)])
+    with pytest.raises(ValidationError):
+        mock.stub_projection(view, _Summary(id=9))
     assert asyncio.run(view.fetch(mock, _Rows())) == [_Summary(id=42)]
     assert asyncio.run(mock.fetch(_Rows())) == []
+    with pytest.raises(UnstubbedQueryError):
+        asyncio.run(view.fetch(mock, _Users(ids={3})))
     with pytest.raises(UnstubbedQueryError, match='stub_projection'):
         asyncio.run(other.fetch(mock, _Rows()))
     mock.reset_mock()
