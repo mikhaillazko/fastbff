@@ -5,6 +5,25 @@ review. Each item has a separate local commit. The entry for each decision
 records the reason, the behavior to expect and how it was checked. Follow
 `git log --oneline -- TODO.md` to see the sequence.
 
+## Field composition · 2026-12-24
+
+Branch `feature/field-composition` starts at `master` commit `f429dfd`.
+The baseline passed 264 tests on Python 3.12. Keep reusable annotations
+at the API boundary, batch across the page, and let the existing query
+handlers own authorization and I/O. Use synthetic data for public examples.
+
+- [ ] F1 Distinguish a collection returned for one key from a sequence
+  of independent lookups. Cover type discovery, nested rows and missing keys.
+- [ ] F2 Let a field read a shared source column without replacing the ID.
+  Preserve alias safety, projection selection and SQL column restrictions.
+- [ ] F3 Declare typed calculations over sibling fields and private inputs.
+  Compile dependencies, reject cycles and keep validation independent of
+  declaration order.
+- [ ] F4 Exercise the combined design in a FastAPI application. Check the
+  documented example, typing, compatibility matrix and migration behavior.
+
+### Field composition decisions and evidence
+
 ## Projection planning · 2026-12-23
 
 Branch `projection-planning` starts at `master` commit `45a0e44`, which
