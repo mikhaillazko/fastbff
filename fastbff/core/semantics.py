@@ -144,6 +144,13 @@ def validate_keys(render: RenderPlan, raw_type: Any, queries: Mapping[type, Quer
                 source = element_type(column) if field.is_collection else _unwrap(column)
                 todo.append((field.model, source))
                 continue
+            target = field.resolve.query_type
+            if target is None:
+                continue
+            expected = _unwrap(queries[target].entity_key_type)
+            if not isinstance(expected, NewType):
+                # A tuple of semantic IDs can itself be one composite key.
+                continue
             if (field.many_keys and isinstance(_unwrap(column), NewType)) or (
                 not field.many_keys and isinstance(element_type(column), NewType)
             ):
@@ -152,11 +159,7 @@ def validate_keys(render: RenderPlan, raw_type: Any, queries: Mapping[type, Quer
                     'or a collection of keys.'
                 )
             source = element_type(column) if field.many_keys else _unwrap(column)
-            target = field.resolve.query_type
-            if target is None or not isinstance(source, NewType):
-                continue
-            expected = _unwrap(queries[target].entity_key_type)
-            if isinstance(expected, NewType) and source is not expected:
+            if isinstance(source, NewType) and source is not expected:
                 raise ResolveRegistrationError(
                     f'{model.__name__}.{field.name} reads {row.__name__}.{key} ({source.__name__}), '
                     f'but {target.__name__} requires {expected.__name__}.'

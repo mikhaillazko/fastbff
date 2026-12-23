@@ -159,6 +159,43 @@ def test_declared_many_keys_cannot_feed_a_single_group(app, families):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize('use_resolver', [False, True])
+async def test_tuple_of_semantic_ids_can_be_one_composite_key(app, use_resolver):
+    # Arrange
+    class _Pairs(EntityQuery[tuple[ProfileId, ...], str]):
+        ids: frozenset[tuple[ProfileId, ...]]
+
+    class _PairRow(TypedDict):
+        pair: tuple[ProfileId, ...]
+
+    class _ReadPair(Query[_PairRow]):
+        pass
+
+    async def labels(ids: frozenset[tuple[ProfileId, ...]]) -> dict[tuple[ProfileId, ...], str]:
+        return {key: '-'.join(map(str, key)) for key in ids}
+
+    @app.queries
+    async def pairs(q: _Pairs) -> dict[tuple[ProfileId, ...], str]:
+        return await labels(q.ids)
+
+    @app.queries(_ReadPair)
+    async def read_pair() -> _PairRow:
+        return {'pair': (ProfileId(1), ProfileId(2))}
+
+    marker = Resolve(resolver=labels) if use_resolver else Resolve(_Pairs)
+
+    class _PairView(BaseModel):
+        pair: Annotated[str, marker]
+
+    # Act
+    view = app.project(_ReadPair, into=_PairView)
+    result = await view.fetch(view.provider(), _ReadPair())
+
+    # Assert
+    assert result.pair == '1-2'
+
+
+@pytest.mark.anyio
 async def test_relations_inside_grouped_rows_batch_across_all_buckets(app):
     # Arrange
     calls = []

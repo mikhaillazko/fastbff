@@ -23,6 +23,7 @@ handlers own authorization and I/O. Use synthetic data for public examples.
   documented example, typing, compatibility matrix and migration behavior.
 - [x] F5 Integrate the test conventions merged into master during development
   and repeat the final checks.
+- [x] F6 Preserve composite keys when checking the number of input keys.
 
 ### Field composition decisions and evidence
 
@@ -111,6 +112,16 @@ stack passed 426 and skipped 7 unavailable FastAPI features. The seven
 README checks passed using an isolated wheel with no SQLAlchemy. Ruff and
 both locked and newer consumer type checks passed. Repeated the local
 profile and ledger comparisons with the same results.
+
+#### F6 · Preserve composite keys
+
+A tuple of typed IDs worked as one key on master. The new shape check
+initially treated it as a series of independent keys. Check semantic key
+shape only for loaders declaring a NewType key. Keep composite keys and
+callable resolvers on their established validation paths. The two new
+regressions failed before the fix and passed afterwards. The full suite
+passed 435 tests on 3.12, 3.13, 3.14 and the newer stack. The minimum
+stack passed 428 with the same 7 FastAPI feature skips.
 
 ## Projection planning · 2026-12-23
 
