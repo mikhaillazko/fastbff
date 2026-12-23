@@ -55,6 +55,23 @@ Check public types in `integration_tests/typing_contracts.py` and README
 examples in `integration_tests/readme_test.py`. See [CONTRIBUTING.md](CONTRIBUTING.md)
 for the CI matrix, coverage and changelog conventions.
 
+## Test style
+
+Use **Arrange, Act, Assert (AAA)** for every test. Separate the phases
+with blank lines. Add comments only when they clarify a non-obvious step.
+
+1. **Arrange** inputs, dependencies and initial state. Use fixtures for
+   shared setup and keep case-specific values visible in the test.
+2. **Act** on one behavior and capture the result. A sequence of calls can
+   form one action when the sequence itself matters, as in a cache test.
+3. **Assert** the result and related side effects together. Keep the action
+   out of assertions. For expected failures, wrap only the failing operation
+   in `pytest.raises` and check any further details afterwards.
+
+Split independent behaviors into separate tests. Parametrize the same
+behavior over different inputs. For async tests, use `@pytest.mark.anyio`
+and await the action directly. `conftest.py` selects the asyncio backend.
+
 ## GitHub workflows
 
 Read the relevant skill when working on [pull requests](.claude/skills/fastbff-pr/SKILL.md)
