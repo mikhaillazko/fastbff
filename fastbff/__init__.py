@@ -28,6 +28,7 @@ Composition
   executor batches and merges rows before output validation. Parallel
   field resolution is opt-in.
 - :class:`QueryEvent` and :class:`ResolveEvent` — optional execution metrics.
+- :func:`profile` — correlate those events for one scope and its child tasks.
 
 Exceptions
 ~~~~~~~~~~
@@ -55,6 +56,9 @@ from fastbff.exceptions import ResolveRegistrationError
 from fastbff.exceptions import UnstubbedQueryError
 from fastbff.execution.executor import QueryExecutor
 from fastbff.execution.executor import SyncQueryExecutor
+from fastbff.profiling import ExecutionProfile
+from fastbff.profiling import ProfileSpan
+from fastbff.profiling import profile
 
 from .app import FastBFF
 from .composition.plan import Resolve
@@ -83,6 +87,9 @@ __all__ = [
     'QueryPlan',
     # Observability
     'ExecutionEvent',
+    'ExecutionProfile',
+    'ProfileSpan',
+    'profile',
     'QueryEvent',
     'ResolveEvent',
     # Exceptions

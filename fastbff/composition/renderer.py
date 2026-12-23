@@ -18,9 +18,11 @@ from fastbff.composition.plan import Resolve
 from fastbff.composition.plan import ResolveField
 from fastbff.composition.plan import classify_render
 from fastbff.events import Observer
+from fastbff.events import ResolveEvent
 from fastbff.events import add_context
-from fastbff.events import observe_fields
 from fastbff.exceptions import ResolveError
+from fastbff.profiling import observe
+from fastbff.profiling import profiling
 
 
 class ResolutionContext(Protocol):
@@ -155,7 +157,12 @@ async def _render_resolve(
         sizes[field.name] = len(distinct)
         ids.update(distinct)
 
-    observation = observe_fields(executor.on_event, model, sizes) if executor.on_event is not None else nullcontext()
+    def completed(elapsed: float, error: type[BaseException] | None) -> tuple[ResolveEvent, ...]:
+        return tuple(ResolveEvent(elapsed, error, model, name, size) for name, size in sizes.items())
+
+    observation = (
+        observe(executor.on_event, completed) if executor.on_event is not None or profiling() else nullcontext()
+    )
     try:
         with observation:
             result = await executor.resolve_ids(marker, frozenset(ids)) if ids else {}

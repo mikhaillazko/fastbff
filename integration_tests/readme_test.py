@@ -1,5 +1,6 @@
 """Run the documented quickstart through FastAPI, including the sync facade."""
 
+import asyncio
 import runpy
 from pathlib import Path
 
@@ -15,8 +16,12 @@ def test_readme_quickstart(tmp_path):
     example = tmp_path / 'example.py'
     discovery = projection.split('### Discover one-hop relations\n', 1)[1]
     cards = discovery.split('```python\n', 1)[1].split('\n```', 1)[0]
-    example.write_text('\n\n'.join((code, routes, cards)))
-    api = runpy.run_path(str(example))['api']
+    profiling = section.split('### Profile a request\n', 1)[1]
+    check = profiling.split('```python\n', 1)[1].split('\n```', 1)[0]
+    example.write_text('\n\n'.join((code, routes, cards, check)))
+    module = runpy.run_path(str(example))
+    asyncio.run(module['check_cards']())
+    api = module['api']
 
     with TestClient(api) as client:
         assert client.get('/cards').json() == [

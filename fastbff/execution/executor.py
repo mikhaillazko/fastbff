@@ -17,11 +17,12 @@ from fastbff.events import Observer
 from fastbff.events import QueryEvent
 from fastbff.events import add_context
 from fastbff.events import check_observer
-from fastbff.events import observe
 from fastbff.exceptions import QueryNotRegisteredError
 from fastbff.exceptions import ResolveError
 from fastbff.exceptions import ResolveRegistrationError
 from fastbff.execution.cache import QueryCache
+from fastbff.profiling import observe
+from fastbff.profiling import profiling
 
 from .invocation import invoke
 
@@ -105,13 +106,23 @@ class QueryExecutor:
 
     async def _execute(self, query_obj: Query, view: View | None) -> Any:
         try:
-            if self.on_event is None:
+            if self.on_event is None and not profiling():
                 return await self._dispatch(query_obj, view)
             lookup = CacheLookup()
 
-            def completed(elapsed: float, error: type[BaseException] | None) -> QueryEvent:
-                return QueryEvent(
-                    elapsed, error, type(query_obj), lookup.cache, lookup.requested, lookup.missing, lookup.shared
+            def completed(elapsed: float, error: type[BaseException] | None) -> tuple[QueryEvent]:
+                return (
+                    QueryEvent(
+                        elapsed,
+                        error,
+                        type(query_obj),
+                        lookup.cache,
+                        lookup.requested,
+                        lookup.missing,
+                        lookup.shared,
+                        lookup.handler_calls,
+                        view.model if view else None,
+                    ),
                 )
 
             with observe(self.on_event, completed):
@@ -138,6 +149,8 @@ class QueryExecutor:
         query_kwargs = {query_param_name: query_obj} if query_param_name is not None else {}
 
         async def validated_call(kwargs: dict[str, Any]) -> Any:
+            if lookup is not None:
+                lookup.handler_calls += 1
             result = await invoke(handler, **kwargs, **extra_kwargs)
             if view is not None:
                 result = view.select(result)

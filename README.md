@@ -546,6 +546,42 @@ duration in seconds, status and the exception class on failure. They
 exclude inputs, IDs, results and error messages. Ordinary observer
 exceptions are logged and leave dispatch results unchanged.
 
+### Profile a request
+
+Use `profile()` in a route or a test to check exactly which operations ran.
+Here is a test for the `Card` view above with a fresh request cache.
+
+```python
+from fastbff import profile
+
+
+async def check_cards() -> None:
+    with profile() as trace:
+        ex = cards.provider()
+        await cards.fetch(ex, ReadTeams())
+        await cards.fetch(ex, ReadTeams())
+
+    assert trace.calls_for(ReadTeams) == 1
+    assert trace.calls_for(Directory) == 1
+    (batch,) = trace.queries_for(Card, 'owner')
+    assert batch.requested == 2
+    assert trace.queries_for(Card, 'reviewer') == (batch,)
+```
+
+`trace.spans` lists completed operations in start order. A span contains
+one query event or all the field events sharing a resolution step.
+`parent_id` points to the enclosing span. `queries_for` returns the direct
+fetches made during that field's resolution, including dynamic ones.
+`QueryEvent.handler_calls` counts handler attempts. A cache hit or a
+waiter makes zero calls. A split batch can make several. Instrument the
+handler separately to count the network requests it makes.
+
+The context manager works with async and sync execution and with existing
+observers. Each scope collects its own child tasks. Nested scopes are
+independent. Only operations completed inside the scope are retained.
+`trace.to_dict()` produces JSON-compatible metadata with relative start
+times, counts and qualified class names. It excludes payloads and IDs.
+
 ## Errors
 
 Library-specific errors derive from `FastBFFError`.

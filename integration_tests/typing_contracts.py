@@ -11,15 +11,19 @@ from sqlalchemy import literal
 from sqlalchemy import select
 
 from fastbff import EntityQuery
+from fastbff import ExecutionProfile
 from fastbff import FastBFF
+from fastbff import ProfileSpan
 from fastbff import Projection
 from fastbff import Query
+from fastbff import QueryEvent
 from fastbff import QueryExecutor
 from fastbff import QueryExecutorMock
 from fastbff import QueryPlan
 from fastbff import QueryRouter
 from fastbff import Resolve
 from fastbff import SyncQueryExecutor
+from fastbff import profile
 from fastbff.sqlalchemy import SqlalchemyConverter
 
 
@@ -98,6 +102,11 @@ async def check_fetch(ex: QueryExecutor, mock: QueryExecutorMock) -> None:
     assert_type(await app.project(Single, into=Team).fetch(ex, Single()), Team)
     assert_type(await app.project(MaybeRows, into=Team).fetch(ex, MaybeRows()), list[Team] | None)
     assert_type(app.project(Rows, into=Team, via=(People,)), Projection[Rows, list[Team]])
+    with profile() as trace:
+        assert_type(trace, ExecutionProfile)
+        assert_type(trace.spans, tuple[ProfileSpan, ...])
+        assert_type(trace.queries_for(Team, 'owner'), tuple[QueryEvent, ...])
+        assert_type(trace.calls_for(People), int)
 
 
 def check_sync_fetch(sync: SyncQueryExecutor) -> None:

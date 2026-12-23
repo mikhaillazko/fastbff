@@ -32,7 +32,7 @@ Each step gets its own commit with its tests and a decision record here.
 - [x] P5 Infer one-hop relations from semantic keys and the view's allowed
   loaders. Require exactly one match. Keep explicit `Resolve` available
   for ambiguous roles, extra inputs and application-specific behavior.
-- [ ] P6 Correlate actual query, cache and field work in a request profile.
+- [x] P6 Correlate actual query, cache and field work in a request profile.
   Test shared batches, concurrent requests, errors and payload privacy.
 - [ ] P7 Let capable sources do less work. Exercise column selection and
   filtering, ordering and pagination with SQLAlchemy and SQLite. Protect
@@ -117,6 +117,21 @@ Verified ambiguous and missing matches, extra inputs, wrong ID types,
 collection shape, duplicate candidates, plan markers, stable views and
 OpenAPI isolation. All 227 locked tests passed on Python 3.12. Discovery
 and the README examples also passed on the minimum framework versions.
+
+#### P6 · Actual query and field work
+
+`profile()` uses the current task context so callers can inspect individual
+requests without replacing an observer. Each span holds one fetch or the
+set of fields sharing a batch. Parent links capture dynamic fetches, too.
+Count handler attempts at dispatch, including chunks and failures. A hit
+or a shared waiter adds zero. This cannot count a handler's internal I/O.
+
+Use relative timings and class names for export. Exclude inputs, entity
+keys, results and error messages. Ignore late completions after scope
+exit. Tested concurrent requests, nested scopes, sync routes, cancellation,
+empty batches, privacy and the README example. All 233 tests passed on
+Python 3.12. All 13 focused tests passed on Python 3.14 and the minimum
+stack. Static checks passed.
 
 ## Progress
 

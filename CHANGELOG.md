@@ -43,6 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `QueryExecutorMock(strict=True)` blocks unstubbed calls. Resetting or
   changing stubs clears cached results.
 - Optional `on_event` observers receive `QueryEvent` and `ResolveEvent`.
+- `profile()` links fields to actual fetches and counts query handler
+  calls, including shared batches, cache hits and split requests.
 - SQLAlchemy `row_type=` validates projected rows and infers their type.
 
 ### Fixed
