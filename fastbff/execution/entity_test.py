@@ -99,7 +99,7 @@ def test_key_coercion_matches_scalar_and_one_shot_collection_with_duplicates(app
 
     result = asyncio.run(app.finalize()().fetch(Get()))
     assert result == Team(owner='7', names=['8', '7', '8'])
-    assert seen == [{7}, {8, 404}]
+    assert seen == [{7, 8, 404}]
 
 
 def test_changed_entity_keys_do_not_silently_disappear(app):

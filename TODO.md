@@ -5,6 +5,225 @@ review. Each item has a separate local commit. The entry for each decision
 records the reason, the behavior to expect and how it was checked. Follow
 `git log --oneline -- TODO.md` to see the sequence.
 
+## Projection planning · 2026-12-23
+
+Branch `projection-planning` starts at `master` commit `45a0e44`, which
+includes PR #13. All 194 baseline tests passed on Python 3.12. The plan
+borrows [typed projections](https://orbitalhq.com/docs/querying/writing-queries/)
+and [field lineage](https://orbitalhq.com/docs/querying/observability/)
+from Orbital. Keep the public interface in Python. FastAPI must know the
+selected dependencies before route registration, and Pydantic still owns
+validation. No runtime service search or automatic failover.
+
+P0 `13cea0f` recorded the initial seven steps. The combined review
+identified P8–P10. Each action has a separate commit and regression tests.
+The [verification results](#projection-verification) cover all ten changes.
+
+- [x] P1 `e492526` Explain compiled query graphs without running application code.
+  Show roots, handlers, dependency parameters, relation sources, dynamic
+  boundaries and reverse dependencies. Test cycles and stable snapshots.
+- [x] P2 `0b55a16` Check semantic IDs at compilation. Reject conflicting `NewType`
+  keys in typed rows, including aliases and nested collections. Keep
+  ordinary mappings and existing key normalization working.
+- [x] P3 `5ac9fe4` Batch compatible sibling relations. Preserve order, duplicates,
+  missing values, error context, cancellation and individual field events.
+  Keep custom resolvers and distinct request contexts independent.
+- [x] P4 `f61cc97` Compile reusable Pydantic projections over one source query.
+  Verify independent FastAPI signatures for summary and detail views,
+  typed sync and async execution, overrides, validation and cache isolation.
+- [x] P5 `fd7a4ad` Infer one-hop relations from semantic keys and the view's allowed
+  loaders. Require exactly one match. Keep explicit `Resolve` available
+  for ambiguous roles, extra inputs and application-specific behavior.
+- [x] P6 `b6b3875` Correlate actual query, cache and field work in a request profile.
+  Test shared batches, concurrent requests, errors and payload privacy.
+- [x] P7 `5469c34` Let capable sources do less work. Exercise column selection and
+  filtering, ordering and pagination with SQLAlchemy and SQLite. Protect
+  relation keys and reject unsafe operations on derived fields.
+- [x] P8 `f938fe0` Preserve per-field minimum lengths when planning sibling batches.
+- [x] P9 `474756f` Prevent conflicting writes to one raw column during relation loading.
+- [x] P10 `8560f18` Enforce the compiled source and result type for projection stubs.
+
+### Projection decisions and evidence
+
+The local experiment compared three user IDs across all ordered pages
+of zero to three teams. Combining owner and reviewer lookups preserved
+the 820 outputs and saved a call on 480 pages. Use call counts for this
+regression. They do not predict production latency.
+
+#### P1 · Inspect the compiled graph
+
+Keep the immutable execution plan beside the async and sync providers.
+`explain` derives a read-only description from that snapshot. It lists
+direct parameter names without dependency values and retains recursive
+models as a finite set of links. Reverse lookup follows declared query
+edges only. Functions receiving an executor carry a dynamic warning.
+Registration order determines output even when roots are reordered.
+Verified empty, recursive, scoped and full snapshots, JSON export,
+resolver bindings and inspection before dispatch. All 196 tests passed
+on Python 3.12. Ruff and the consumer typing checks passed.
+
+#### P2 · Semantic ID validation
+
+Compare distinct `NewType` key declarations before publishing a provider.
+Use each pair of source row and output model once, so recursion terminates
+and two different rows feeding one DTO both get checked. Keep plain and
+untyped inputs on the existing validation path. This catches wiring errors
+in annotations. Incorrectly labeled runtime values can still pass. The six new checks passed
+on the minimum framework versions and Python 3.14. All 202 tests and
+static checks passed on the locked Python 3.12 environment.
+
+#### P3 · Shared sibling batches and backend limits
+
+Compile groups in first-field order for identical ID-only entity queries
+on one model. Keep extra inputs, length-constrained ID collections and
+custom resolvers separate. A loader can set `batch_fields = False`.
+Expose groups in the plan. Preserve per-field events, ordered duplicates,
+optional defaults and negative cache entries. Updated the existing
+mixed scalar and generator test to expect one union of keys.
+
+`max_batch_size` chunks only misses, after reservation. Publish one cache
+result once all chunks validate. Ignore rows belonging to other chunks.
+Tests cover cancellation, failure, retry, the three opt-out cases and the
+820-page experiment. All 215 tests passed on Python 3.12. Entity and
+batching tests also passed on the minimum stack and Python 3.14.
+
+#### P4 · Typed response views
+
+`project(source, into=View)` compiles a separate provider snapshot over
+the registered raw row handler. Keep its input object, handler injection
+and cache identity. Only the selected view's top-level columns, relations
+and validation run. This permits an existing mapping handler to serve a
+smaller DTO. Put shared access checks in the handler or its dependencies.
+Use a matching view and executor. Keep ordinary fetches and mock stubs
+separate. Explicitly declare the query result type covariant because
+automatic variance accepted a page overload for an optional single row.
+
+Tests cover scalar rows, optional results, pages, cache isolation, retry,
+strict mocks, custom resolvers, request headers and FastAPI overrides.
+The locked suite passed all 222 tests. The documented routes and projection
+tests passed on Python 3.14. Both consumer typing checks passed.
+
+#### P5 · One-hop discovery
+
+Use the raw column name or string validation alias to choose the role.
+The type of the key alone cannot distinguish owners from reviewers.
+Compare its exact semantic ID and the target type with the registered
+`via` candidates. Require one eligible match and never select from all
+registered handlers. An explicit `Resolve` wins. Independent dynamic
+fetch roots still use `include`. Inference is limited to direct view
+fields. Their loaders can use the existing explicit nested relations.
+
+Verified ambiguous and missing matches, extra inputs, wrong ID types,
+collection shape, duplicate candidates, plan markers, stable views and
+OpenAPI isolation. All 227 locked tests passed on Python 3.12. Discovery
+and the README examples also passed on the minimum framework versions.
+
+#### P6 · Actual query and field work
+
+`profile()` uses the current task context so callers can inspect individual
+requests without replacing an observer. Each span holds one fetch or the
+set of fields sharing a batch. Parent links capture dynamic fetches, too.
+Count handler attempts at dispatch, including chunks and failures. A hit
+or a shared waiter adds zero. This cannot count a handler's internal I/O.
+
+Use relative timings and class names for export. Exclude inputs, entity
+keys, results and error messages. Ignore late completions after scope
+exit. Tested concurrent requests, nested scopes, sync routes, cancellation,
+empty batches, privacy and the README example. All 233 tests passed on
+Python 3.12. All 13 focused tests passed on Python 3.14 and the minimum
+stack. Static checks passed.
+
+#### P7 · Source selection and SQL pages
+
+Use a typed `SourceSelection` handler argument. Keep it separate from
+FastAPI dependencies and the query's cache key. The provider fixes the
+view, and the query carries the changing page inputs. Include raw aliases
+and relation keys. A defaulted field absent from a declared row needs no
+column. Regular providers request the full row.
+
+The optional SQLAlchemy helper builds a SELECT from a table, join or
+explicit subquery with an allowlist. It leaves access predicates with
+the handler. Apply equality filters, ordering and the page boundary in
+SQL. Reject unavailable keys, resolved or computed names and nested
+paths before executing. Require ordering for pagination. Callers must
+choose a unique tie breaker. The statement has a dynamic column count,
+so return `Select` across SQLAlchemy 2.0 and 2.1. The converter retains
+typed rows with `row_type`.
+
+SQLite executed the summary with just `id` and the detail with two more
+ID columns. Tenant and region restrictions, ordering and offset produced
+one detail batch of three IDs. Verified bound filters, NULL, repeated
+page reads, defaults, computed fields and the runnable README examples.
+All 255 tests passed on Python 3.12. All 27 focused checks passed on
+Python 3.14 and the minimum stack. Both consumer typing checks passed.
+
+#### P8 · Per-field validation after the combined review
+
+A probe with one key per role satisfied a two-key minimum only when
+the roles were pooled. Keep loaders with a declared minimum or maximum
+length out of shared batches. The regression now fails validation on
+the first role before invoking the loader. All 256 tests passed on
+Python 3.12. All 14 batching tests passed on the minimum stack.
+
+#### P9 · Protect validation aliases
+
+The combined review reproduced two resolvers reading the same alias.
+The second value replaced the first before validation, so both output
+fields held that value. A local ID and its resolved object could collide
+in the same way. Reject conflicting readers during compilation when
+one field replaces the raw key. Keep two local readers legal. Require
+a string alias for a transformed field. Supply separate keys when a
+view needs both an ID and its resolved value.
+
+Use Pydantic's name-validation setting for fallback. This prevents a
+missing alias from silently taking another field's input. Typed source
+selection, inference, rendering and plan inspection agree on the key.
+Verified conflicts, missing aliases, local fields, nested models and
+name fallback. All 264 tests passed on Python 3.12. All 25 focused
+checks passed on the minimum stack.
+
+#### P10 · Projection mock contracts
+
+An intentionally invalid typing probe showed that a mock could accept
+a single DTO where a projected page promised a list. Reuse the compiled
+`TypeAdapter[Result]` when installing a stub. This keeps the result type
+invariant and validates the complete response without running loaders.
+Key stubs by source type and view. A wrong source cannot consume a stub,
+and failed validation preserves an existing stub.
+
+Both ty environments rejected the four negative examples for an invalid
+source, wrong query, wrong fetch result and wrong stub shape. Valid list
+and optional stubs type-check. All 264 tests passed on Python 3.12 and
+the 13 focused tests passed on the minimum stack.
+
+### Projection verification
+
+The final implementation at `8560f18` passed the following local checks
+on 2026-12-23. Coverage includes branches.
+
+| FastAPI | Python | Pydantic | SQLAlchemy | Passed | Feature skips | Coverage |
+| --- | --- | --- | --- | ---: | ---: | ---: |
+| 0.168.4, locked | 3.12.13 | 2.13.1 | 2.0.49 | 264 | 0 | 95.18% |
+| 0.168.4, locked | 3.13.11 | 2.13.1 | 2.0.49 | 264 | 0 | 95.18% |
+| 0.168.4, locked | 3.14.10 | 2.13.1 | 2.0.49 | 264 | 0 | 95.05% |
+| 0.168.4, current dependencies | 3.12.13 and 3.14.10 | 2.14.4 | 2.1.10 | 264 each | 0 | — |
+| 0.141.1, review stack | 3.12.13 | 2.13.4 | 2.0.52 | 258 | 6 | — |
+| 0.139.0, original lock plus Hypothesis | 3.12.13 | 2.13.1 | 2.0.49 | 258 | 6 | — |
+| 0.100.0, minimum | 3.12.13 | 2.0.2 | 2.1.10 | 257 | 7 | — |
+
+The older FastAPI versions lack lifespan dependencies and dependency
+concurrency limits. FastAPI 0.100.0 also lacks yield scopes. These account
+for every skip. Older environments emitted third-party deprecation warnings.
+
+- Ruff lint and formatting, pre-commit, lock consistency and both consumer
+  typing checks passed. Both ty versions accepted all 11 README code blocks.
+- The frozen dependency export passed the same pip-audit check as CI.
+  This branch leaves the project dependencies and lock unchanged.
+- Installed the wheel without SQLAlchemy on Python 3.14 and ran the README
+  routes and profile test. Installed the source archive with SQLAlchemy
+  on Python 3.12 and ran 20 tests outside the checkout. Both distributions
+  contain `py.typed` and exclude the test modules.
+
 ## Progress
 
 - [x] A0 Restore the reviewed dependency and handler registration guarantees
@@ -408,7 +627,7 @@ vulnerabilities locally, with no ignored advisories. After syncing the
 new lock, all 194 tests passed on each of Python 3.12, 3.13 and 3.14.
 Ruff, formatting and the package and consumer type checks also passed.
 
-## Latest local verification · 2026-12-23
+## Architecture review verification · 2026-12-23
 
 | FastAPI | Python | Pydantic | Passed | Feature skips | Coverage |
 | --- | --- | --- | ---: | ---: | ---: |

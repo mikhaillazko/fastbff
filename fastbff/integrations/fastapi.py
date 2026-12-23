@@ -6,6 +6,7 @@ caching, scope handling, overrides and teardown, including across providers.
 
 from collections.abc import Callable
 from collections.abc import Mapping
+from dataclasses import dataclass
 from inspect import Parameter
 from inspect import Signature
 from inspect import signature
@@ -18,6 +19,7 @@ from typing import get_origin
 from fastapi import Depends
 from fastapi.params import Depends as DependsParam
 
+from fastbff.core.compiler import ExecutionPlan
 from fastbff.core.compiler import compile_plan
 from fastbff.core.definitions import QueryAnnotation
 from fastbff.core.reflection import callable_hints
@@ -55,13 +57,20 @@ def _bindings(func: Callable, parameters: list[Parameter], hints: dict[str, Any]
     return slots
 
 
-def build_provide_query_executor(
+@dataclass(frozen=True, slots=True)
+class Providers:
+    plan: ExecutionPlan
+    provide: Callable[..., QueryExecutor]
+    provide_sync: Callable[..., SyncQueryExecutor]
+
+
+def build_providers(
     annotations: Mapping[type, QueryAnnotation],
     *,
     hints_for: Callable[[Callable], dict[str, Any]] = callable_hints,
     parallel: bool = False,
     on_event: Observer | None = None,
-) -> Callable[..., QueryExecutor]:
+) -> Providers:
     """Compile the selected query graph and expose its dependencies to FastAPI."""
     parameters: list[Parameter] = []
     plan = compile_plan(
@@ -80,7 +89,18 @@ def build_provide_query_executor(
     # PEP 362 exposes the generated keyword parameters to inspect.signature.
     cast(Any, provide_query_executor).__signature__ = Signature(parameters=parameters)
     provide_query_executor.__annotations__ = {p.name: p.annotation for p in parameters}
-    return provide_query_executor
+    return Providers(plan, provide_query_executor, build_sync_provider(provide_query_executor))
+
+
+def build_provide_query_executor(
+    annotations: Mapping[type, QueryAnnotation],
+    *,
+    hints_for: Callable[[Callable], dict[str, Any]] = callable_hints,
+    parallel: bool = False,
+    on_event: Observer | None = None,
+) -> Callable[..., QueryExecutor]:
+    """Compatibility entry point for callers that only need the async provider."""
+    return build_providers(annotations, hints_for=hints_for, parallel=parallel, on_event=on_event).provide
 
 
 def provide_sync_query_executor(inner: Annotated[QueryExecutor, Depends(QueryExecutor)]) -> SyncQueryExecutor:

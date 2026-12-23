@@ -3,11 +3,8 @@
 import logging
 from asyncio import CancelledError
 from collections.abc import Callable
-from collections.abc import Generator
-from contextlib import contextmanager
 from dataclasses import dataclass
 from inspect import iscoroutinefunction
-from time import perf_counter
 from typing import Literal
 
 _logger = logging.getLogger(__name__)
@@ -36,6 +33,8 @@ class QueryEvent(_Event):
     requested: int | None
     missing: int | None
     shared: int | None
+    handler_calls: int = 0
+    view: type | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,6 +58,7 @@ class CacheLookup:
     requested: int | None = None
     missing: int | None = None
     shared: int | None = None
+    handler_calls: int = 0
 
     def entities(self, requested: int, missing: int, shared: int) -> None:
         self.requested, self.missing, self.shared = requested, missing, shared
@@ -79,25 +79,12 @@ def check_observer(observer: Observer | None) -> None:
         raise TypeError('on_event must be a synchronous callable.')
 
 
-@contextmanager
-def observe(
-    observer: Observer,
-    event: Callable[[float, type[BaseException] | None], ExecutionEvent],
-) -> Generator[None, None, None]:
-    """Record completion while preserving the original return value or failure."""
-    start = perf_counter()
-    error = None
+def emit(observer: Observer, event: ExecutionEvent) -> None:
     try:
-        yield
-    except BaseException as exc:
-        error = type(exc)
-        raise
-    finally:
-        try:
-            observer(event(perf_counter() - start, error))
-        except Exception as exc:
-            # A traceback here could include the original handler's inputs.
-            _logger.error('fastbff on_event observer failed (%s)', type(exc).__name__)
+        observer(event)
+    except Exception as exc:
+        # A traceback here could include the original handler's inputs.
+        _logger.error('fastbff on_event observer failed (%s)', type(exc).__name__)
 
 
 def add_context(exc: Exception, message: str) -> None:

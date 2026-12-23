@@ -139,19 +139,36 @@ and models without relations. Normal Pydantic coercion and instance
 revalidation rules apply. Validation failures retain field paths and
 allow a later retry.
 
+### Semantic ID checks
+
+Use the same `typing.NewType` declaration on a raw `TypedDict` column and
+its `EntityQuery` key. For example, `UserId = NewType("UserId", int)`
+distinguishes an owner ID from a `TeamId`, even when both use integers.
+If both declarations are semantic IDs and disagree, provider compilation
+raises `ResolveRegistrationError` with the field, column and loader.
+FastBFF follows string validation aliases and nested typed rows. Plain
+integers and untyped mappings keep the regular key normalization rules.
+The check compares annotations. It cannot detect mislabeled integer values.
+
 ### How relations work
 
 A provider compiles an immutable plan for its selected queries. It follows
 nested Pydantic fields, including recursive models, without attaching
 state to the DTO classes. At dispatch, each relation field collects its
-distinct keys across the page, issues a batch if needed, and substitutes
-values into copies of the rows. Nested rows are batched at each level.
+distinct keys across the page. Sibling fields on the same model that
+use the same ID-only entity query share a batch. For example, owners
+`{10, 20}` and reviewers `{20, 30}` load `{10, 20, 30}` once. The renderer
+substitutes results into copies of the rows. Nested rows batch at each level.
 Already constructed DTOs skip relation loading. Keep raw input trees finite.
 
 - `Resolve(FetchUsers)` targets a registered entity query. Its only required
   input can be the ID collection. Keys are normalized to the entity key type
   before collection and lookup. Use a string validation alias when the raw
-  column has a different name.
+  column has a different name. Each resolved field needs its own input
+  key. To return both a raw ID and the resolved object, supply the ID under
+  two keys, for example `owner_id` and `owner`. Resolution replaces only
+  `owner` in the copy that Pydantic validates. A typed source can use the
+  field name in place of its alias when the model allows name validation.
 - A missing scalar key produces `None`. Use an optional field to accept it.
   Collection fields keep order and duplicates, skipping null and absent
   keys. An omitted field with a default keeps that default.
@@ -175,6 +192,117 @@ class FilteredTeam(BaseModel):
 
 The call inside `even_owners` is dynamic. Include `FetchUsers` explicitly
 in the route's provider along with the page query that uses `FilteredTeam`.
+
+## Project one handler into different responses
+
+Use `bff.project(Source, into=View)` during route setup. A handler that
+returns a mapping, a list of mappings or either optional shape can serve
+multiple Pydantic models. For example, add these routes to the quickstart.
+
+```python
+class TeamSummary(BaseModel):
+    id: int
+
+
+summary = bff.project(FetchTeams, into=TeamSummary)
+detail = bff.project(FetchTeams, into=Team)
+
+
+@api.get('/team-summaries')
+async def summaries(
+    ex: Annotated[QueryExecutor, Depends(summary.provider)],
+) -> list[TeamSummary]:
+    return await summary.fetch(ex, FetchTeams())
+
+
+@api.get('/team-details')
+def details(
+    ex: Annotated[SyncQueryExecutor, Depends(detail.sync_provider)],
+) -> list[Team]:
+    return detail.fetch_sync(ex, FetchTeams())
+```
+
+The summary selects `id` and skips the user loader and its dependencies.
+The detail view batches owners. `detail.explain()` shows both the selected
+columns and the dependencies. Add `include=(OtherQuery,)` to `project`
+for a fetch made dynamically by the handler or a custom resolver.
+
+Each projection invokes the original handler with the original query
+parameters. It selects the view's top-level columns from the raw rows,
+resolves relations and validates the **selected view** directly. Validators
+and relations belonging only to the original response model do not run.
+Keep authorization shared by all views in the source handler or its
+dependencies. Use a string validation alias for a different source column.
+Use raw mapping handlers for projection. Already constructed models and
+entity queries are unsupported as projection sources.
+
+Pass the matching executor to `view.fetch` or `view.fetch_sync`. Ordinary
+`executor.fetch` keeps the source query's original result type on regular
+providers. Each view has its own request cache. Registering the same view
+again reuses its provider. Use `mock.stub_projection(summary, results)` to
+stub a single view independently of `mock.stub_query`. Pass the complete
+response. The mock validates its shape when installing the stub and runs
+no source or relation handlers.
+
+### Discover one-hop relations
+
+To keep a response model independent of its loader, supply an explicit
+set of candidates with `via`. This example builds on the quickstart's
+`User`, `Query`, `EntityQuery` and `FastBFF` imports.
+
+```python
+from typing import NewType
+
+from pydantic import Field
+
+UserId = NewType('UserId', int)
+
+
+class Directory(EntityQuery[UserId, User]):
+    ids: frozenset[UserId]
+
+
+class Record(TypedDict):
+    owner_id: UserId
+    reviewer_id: UserId
+
+
+class ReadTeams(Query[list[Record]]):
+    pass
+
+
+class Card(BaseModel):
+    owner: User = Field(validation_alias='owner_id')
+    reviewer: User = Field(validation_alias='reviewer_id')
+
+
+@bff.queries
+async def directory(q: Directory) -> dict[UserId, User]:
+    return {i: User(id=i, name=f'user-{i}') for i in q.ids}
+
+
+@bff.queries(ReadTeams)
+async def records() -> list[Record]:
+    return [{'owner_id': UserId(10), 'reviewer_id': UserId(20)}]
+
+
+cards = bff.project(ReadTeams, into=Card, via=(Directory,))
+
+
+@api.get('/cards')
+async def team_cards(ex: Annotated[QueryExecutor, Depends(cards.provider)]) -> list[Card]:
+    return await cards.fetch(ex, ReadTeams())
+```
+
+Both roles share one `Directory` batch. A top-level field selects a
+`TypedDict` column by name or string validation alias. FastBFF matches
+its exact `NewType` key and the target value type, including collection
+items. A local field can keep the ID or expose its underlying type.
+Zero or multiple eligible loaders fail at setup. A loader that needs
+additional required query inputs must be called by a custom resolver.
+Explicit `Resolve` links take precedence. Only selected candidates and
+declared dependencies enter the provider. Use explicit links for nested
+relations. No lookup is inferred from a plain `int` or `str`.
 
 ## FastAPI integration
 
@@ -285,6 +413,18 @@ missing keys. Treat them as a set even if the input uses a list. A
 query-form relation requires that field validation preserve the collected
 keys. Choose a custom resolver for transformations.
 
+Sibling batching requires that a key's result be independent of other
+keys in the batch. Set `batch_fields = False` on an entity query to keep
+its field calls separate. Queries with additional input fields, ID
+collections with a declared minimum or maximum length and custom resolvers stay
+separate automatically. The request cache still reuses overlapping IDs.
+
+Set `max_batch_size = 100` on an entity query to limit each backend call
+to 100 missing IDs. Chunks run sequentially and publish their results to
+the request cache together after all chunks validate. The limit applies
+to direct fetches too. A Pydantic length constraint instead checks the
+entire input when constructing the query.
+
 Override `cache_key()` for a custom value-based identity. Include every
 input that changes results, including authorization context represented
 on the query. The executor supplies the concrete query type. For an
@@ -334,6 +474,79 @@ deprecated and still returns dictionaries. The executor resolves and
 validates the final DTO. The [sample application](integration_tests/sample_app.py)
 shows the full session dependency, mappings and routes.
 
+### Select columns and paginate at the source
+
+Declare a `SourceSelection` parameter on a query handler to receive the
+raw column names for the active view. This also works for HTTP clients
+that accept a list of fields. Ordinary fetches receive `columns=None`,
+which asks for the handler's full row. FastBFF supplies the selection
+internally and keeps it out of OpenAPI.
+
+With the quickstart and `TeamSummary` above, pass a SQLAlchemy table and
+session factory to this function once during setup.
+
+```python
+from collections.abc import Callable
+
+from pydantic import Field
+from sqlalchemy import Table
+from sqlalchemy.orm import Session
+
+from fastbff import Projection
+from fastbff import SourceSelection
+from fastbff.sqlalchemy import SqlalchemyConverter
+from fastbff.sqlalchemy import select_page
+
+
+class TeamSlice(TypedDict, total=False):
+    id: int
+    owner_id: int
+    region: str
+
+
+class BrowseTeams(Query[list[TeamSlice]]):
+    region: str
+    offset: int = Field(default=0, ge=0)
+
+
+def team_pages(
+    teams: Table, sessions: Callable[[], Session],
+) -> Projection[BrowseTeams, list[TeamSummary]]:
+    @bff.queries
+    def browse(q: BrowseTeams, selection: SourceSelection) -> list[TeamSlice]:
+        statement = select_page(
+            teams,
+            selection,
+            columns=('id', 'owner_id', 'region'),
+            filters={'region': q.region},
+            order_by=('id',),
+            limit=20,
+            offset=q.offset,
+        )
+        with sessions() as session:
+            return SqlalchemyConverter(session).execute_all(statement, row_type=TeamSlice)
+
+    return bff.project(BrowseTeams, into=TeamSummary)
+```
+
+The summary selects only `id`. SQL can still filter on `region`. A view
+with a relation reading `owner_id` also selects that key. `total=False`
+allows different raw columns per view. The output model validates the
+required fields. Keep variable filters, sort options and page boundaries
+on the query so they participate in cache identity.
+
+`columns` lists the raw columns the handler allows. `select_page` accepts
+a table, join or explicit subquery. Use `.where(...)` on its result for
+additional predicates such as tenant restrictions. Filters use equality
+with bound values or `IS NULL`. Prefix a sort key with `-` for descending
+order. Pagination requires ordering. Include a unique tie breaker.
+
+Unknown columns, missing relation keys and operations on resolved fields
+or nested paths raise `SourceSelectionError` before execution. If the sort
+key is a remote owner's name, limiting the source before resolving names
+could change which teams make the page. Use a source that can perform
+that sort or paginate after resolving the complete candidate set.
+
 ## Testing
 
 Use `QueryExecutorMock(strict=True)` for isolated tests. It raises
@@ -362,6 +575,25 @@ For standalone handlers with no injected dependencies, use
 uses the supplied mapping and performs no FastAPI dependency resolution.
 Exercise request dependencies through `TestClient` or an ASGI client.
 
+## Inspect a query plan
+
+`bff.explain(FetchTeams)` describes the same graph as
+`bff.executor_for(FetchTeams)`. It runs no handlers or dependency factories.
+Omit the roots to inspect the full registry.
+
+```python
+plan = bff.explain(FetchTeams)
+print(plan)
+assert plan.dependents_of(FetchUsers) == (FetchTeams,)
+metadata = plan.to_dict()  # JSON-compatible, with qualified type names
+```
+
+The immutable `QueryPlan` lists query handlers, directly injected parameter
+names and the model fields leading to relations. Recursive models appear
+once per query. A handler or resolver with a `QueryExecutor` can issue
+dynamic fetches. Include their targets as explicit roots. Reverse lookups
+follow only declared links.
+
 ## Execution events
 
 Pass a fast, synchronous callback to `FastBFF(on_event=...)` or
@@ -387,10 +619,47 @@ instrumented.include_router(router)
 A `QueryEvent` describes each real fetch, including cache hits, misses,
 shared work and partial batches. Entity counts report distinct requested
 keys, newly claimed keys and keys already in flight. A `ResolveEvent`
-describes one relation batch, including an empty one. Both events carry
+describes one relation field, including an empty one. Fields that share
+a batch report their own key counts and the same elapsed time. Both events carry
 duration in seconds, status and the exception class on failure. They
 exclude inputs, IDs, results and error messages. Ordinary observer
 exceptions are logged and leave dispatch results unchanged.
+
+### Profile a request
+
+Use `profile()` in a route or a test to check exactly which operations ran.
+Here is a test for the `Card` view above with a fresh request cache.
+
+```python
+from fastbff import profile
+
+
+async def check_cards() -> None:
+    with profile() as trace:
+        ex = cards.provider()
+        await cards.fetch(ex, ReadTeams())
+        await cards.fetch(ex, ReadTeams())
+
+    assert trace.calls_for(ReadTeams) == 1
+    assert trace.calls_for(Directory) == 1
+    (batch,) = trace.queries_for(Card, 'owner')
+    assert batch.requested == 2
+    assert trace.queries_for(Card, 'reviewer') == (batch,)
+```
+
+`trace.spans` lists completed operations in start order. A span contains
+one query event or all the field events sharing a resolution step.
+`parent_id` points to the enclosing span. `queries_for` returns the direct
+fetches made during that field's resolution, including dynamic ones.
+`QueryEvent.handler_calls` counts handler attempts. A cache hit or a
+waiter makes zero calls. A split batch can make several. Instrument the
+handler separately to count the network requests it makes.
+
+The context manager works with async and sync execution and with existing
+observers. Each scope collects its own child tasks. Nested scopes are
+independent. Only operations completed inside the scope are retained.
+`trace.to_dict()` produces JSON-compatible metadata with relative start
+times, counts and qualified class names. It excludes payloads and IDs.
 
 ## Errors
 
@@ -404,6 +673,7 @@ Library-specific errors derive from `FastBFFError`.
 | `CacheKeyError` | Recursive or unsupported cache identity |
 | `QueryCycleError` | Fetches waiting on each other's unfinished work |
 | `ResolveError` | Invalid row shape, cyclic input, changed IDs or invalid resolver mapping |
+| `SourceSelectionError` | Allowed source columns, local filters, ordering and page bounds |
 | `UnstubbedQueryError` | Missing stub in a strict mock |
 
 `RegistrationError` covers both registration errors. Pydantic validation

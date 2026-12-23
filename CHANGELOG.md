@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Sibling fields using the same ID-only entity query share a lookup.
+  Collections with declared length bounds keep per-field validation.
+  Set `batch_fields = False` on the loader to preserve separate calls.
+- `EntityQuery.max_batch_size` can bound backend requests for missing IDs.
 - **Sibling relations run sequentially by default.** Choose
   `FastBFF(parallel=True)` only when all dependencies used concurrently
   support it. Sync workers have separate capacity and no thread affinity.
@@ -23,6 +27,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `FastBFF.explain()` exposes immutable query plans with JSON export and
+  reverse dependency lookup.
+- Provider compilation detects conflicting `NewType` IDs on typed raw
+  columns and their entity queries.
+- `FastBFF.project` creates typed response views over a raw row handler.
+  Each view has scoped sync and async providers, plan inspection and
+  independent mock stubs validated against the view.
+- `project(..., via=(Loader,))` discovers one-hop relations from semantic
+  IDs and marks inferred fields in the execution plan.
 - `executor_for` and `sync_executor_for` expose a route's query graph to
   FastAPI and OpenAPI. Add any dynamically fetched queries as explicit
   roots. Existing `mount` and class-based injection still load the full graph.
@@ -31,10 +44,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `QueryExecutorMock(strict=True)` blocks unstubbed calls. Resetting or
   changing stubs clears cached results.
 - Optional `on_event` observers receive `QueryEvent` and `ResolveEvent`.
+- `profile()` links fields to actual fetches and counts query handler
+  calls, including shared batches, cache hits and split requests.
 - SQLAlchemy `row_type=` validates projected rows and infers their type.
+- Handlers can request `SourceSelection` for the active view. The optional
+  SQLAlchemy `select_page` helper selects the required columns and applies
+  local filters, ordering and pagination before relation loading.
 
 ### Fixed
 
+- Reject conflicting input aliases at compilation when a relation would
+  replace another field's value before validation.
 - Preserve FastAPI dependency markers, security scopes and concurrency
   limits. Propagate `bind` to mounted hosts and preserve explicit overrides.
 - Handle recursive DTOs, generic output models, aliases, duplicate IDs

@@ -20,6 +20,9 @@ from pydantic import TypeAdapter
 
 from fastbff.composition.plan import RenderPlan
 from fastbff.composition.plan import classify_render
+from fastbff.composition.projection import SourceSelection
+from fastbff.composition.projection import View
+from fastbff.composition.projection import derived_fields
 from fastbff.core.reflection import callable_hints
 from fastbff.exceptions import QueryRegistrationError
 
@@ -135,9 +138,10 @@ class EntityDefinition:
     key_adapter: TypeAdapter[Any]
     key_type: Any
     value_type: Any
+    max_batch_size: int | None
 
     @classmethod
-    def from_query(cls, query_type: type[Query], output: Any) -> 'EntityDefinition':
+    def from_query(cls, query_type: type[EntityQuery], output: Any) -> 'EntityDefinition':
         if get_origin(output) is not dict:
             raise QueryRegistrationError(f'{query_type.__name__} must declare EntityQuery[K, V].')
         key, value = get_args(output)
@@ -146,14 +150,19 @@ class EntityDefinition:
         origin = get_origin(field.annotation)
         container = origin if origin in (list, tuple, set) else tuple if origin in (Sequence, Iterable) else frozenset
         alias = field.validation_alias
+        limit = query_type.max_batch_size
+        if limit is not None and (type(limit) is not int or limit <= 0):
+            raise QueryRegistrationError(f'{query_type.__name__}.max_batch_size must be a positive integer or None.')
+        if not isinstance(query_type.batch_fields, bool):
+            raise QueryRegistrationError(f'{query_type.__name__}.batch_fields must be a boolean.')
         return cls(
-            name, alias if isinstance(alias, str) else name, container, TypeAdapter(key), key, _strip_none(value)
+            name, alias if isinstance(alias, str) else name, container, TypeAdapter(key), key, _strip_none(value), limit
         )
 
 
 @dataclass(frozen=True, eq=False)
 class QueryAnnotation:
-    """Immutable query declaration. Finalization prepares the two cached properties."""
+    """Immutable query declaration with cached output and rendering metadata."""
 
     original_func: Callable
     query_type: type[Query]
@@ -161,6 +170,8 @@ class QueryAnnotation:
     return_type: Any
     output_type: Any
     entity: EntityDefinition | None
+    view: View | None = None
+    selection_param_name: str | None = None
 
     @classmethod
     def from_handler(cls, original_func: Callable, explicit_query_type: type[Query] | None = None) -> 'QueryAnnotation':
@@ -179,9 +190,14 @@ class QueryAnnotation:
         # (``@queries(SomeQueryType)``) covers parameterless handlers.
         query_type = explicit_query_type
         query_param_name: str | None = None
+        selection_param_name: str | None = None
         for param_name, param_type in hints.items():
             if param_name == 'return':
                 continue
+            if param_type is SourceSelection:
+                if selection_param_name is not None:
+                    raise QueryRegistrationError(f'@queries {handler_name}: multiple SourceSelection parameters.')
+                selection_param_name = param_name
             if _is_query_subclass(param_type):
                 if query_param_name is not None:
                     raise QueryRegistrationError(
@@ -228,7 +244,15 @@ class QueryAnnotation:
                     f'EntityQuery {query_type.__name__} requires a query parameter to receive the missing ids.',
                 )
             entity = EntityDefinition.from_query(query_type, expected_return)
-        return cls(original_func, query_type, query_param_name, return_type, expected_return, entity)
+        return cls(
+            original_func,
+            query_type,
+            query_param_name,
+            return_type,
+            expected_return,
+            entity,
+            selection_param_name=selection_param_name,
+        )
 
     @property
     def is_entity(self) -> bool:
@@ -246,6 +270,13 @@ class QueryAnnotation:
     def entity_value_type(self) -> Any:
         return self.entity.value_type if self.entity else None
 
+    @property
+    def required_entity_inputs(self) -> list[str]:
+        """Parameters a direct relation cannot supply from the ID collection."""
+        return [
+            name for name, info in self.query_type.model_fields.items() if name != self.ids_field and info.is_required()
+        ]
+
     @cached_property
     def output_adapter(self) -> TypeAdapter[Any]:
         try:
@@ -256,7 +287,13 @@ class QueryAnnotation:
     @cached_property
     def render_target(self) -> RenderPlan | None:
         """Forward references may only be available at finalization."""
-        return classify_render(self.output_type)
+        return self.view.render if self.view is not None else classify_render(self.output_type)
+
+    @cached_property
+    def selection(self) -> SourceSelection:
+        return SourceSelection(
+            self.view.columns if self.view else None, derived_fields(self.output_type, self.render_target)
+        )
 
     def __repr__(self) -> str:
         func_name = getattr(self.original_func, '__name__', str(self.original_func))

@@ -1,8 +1,8 @@
 from collections.abc import Mapping
 from typing import Any
 from typing import Self
-from typing import cast
 
+from fastbff.composition.projection import View
 from fastbff.core.bindings import HandlerBindings
 from fastbff.core.definitions import QueryAnnotation
 from fastbff.core.query import Query
@@ -11,6 +11,7 @@ from fastbff.exceptions import UnstubbedQueryError
 from fastbff.execution.cache import MISSING
 from fastbff.execution.cache import QueryCache
 from fastbff.execution.executor import QueryExecutor
+from fastbff.projection import Projection
 
 
 class QueryExecutorMock(QueryExecutor):
@@ -28,7 +29,7 @@ class QueryExecutorMock(QueryExecutor):
     def __init__(self, *, strict: bool = False) -> None:
         super().__init__()
         self.strict = strict
-        self._query_stubs: dict[type, Any] = {}
+        self._query_stubs: dict[tuple[type, View | None], Any] = {}
 
     @classmethod
     def create(
@@ -53,16 +54,24 @@ class QueryExecutorMock(QueryExecutor):
 
     def stub_query[T](self, query_type: type[Query[T]], return_value: T) -> None:
         """Replace a stub between fetches, invalidating rendered parents too."""
-        self._query_stubs[query_type] = return_value
+        self._query_stubs[query_type, None] = return_value
         self._cache = QueryCache()
 
-    async def fetch[T](self, query_obj: Query[T]) -> T:
-        result = self._query_stubs.get(type(query_obj), MISSING)
+    def stub_projection[Q: Query, T](self, projection: Projection[Q, T], return_value: T) -> None:
+        """Validate a complete result for one source and view without invoking loaders."""
+        result = projection._output_adapter.validate_python(return_value)
+        self._query_stubs[projection.source, projection._view] = result
+        self._cache = QueryCache()
+
+    async def _execute(self, query_obj: Query, view: View | None) -> Any:
+        result = self._query_stubs.get((type(query_obj), view), MISSING)
         if result is not MISSING:
-            return cast(T, result)
+            return result
         if self.strict:
+            if view is not None:
+                raise UnstubbedQueryError(f'No stub for {view.model.__name__}. Call stub_projection() before fetch().')
             raise UnstubbedQueryError(f'No stub for {type(query_obj).__name__}. Call stub_query() before fetch().')
-        return await super().fetch(query_obj)
+        return await super()._execute(query_obj, view)
 
     def reset_mock(self) -> None:
         """Clear stubs and both result caches between scenarios. Keep strictness."""

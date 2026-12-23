@@ -4,6 +4,8 @@ import asyncio
 from typing import Annotated
 
 import pytest
+from pydantic import AliasChoices
+from pydantic import AliasPath
 from pydantic import BaseModel
 from pydantic import Field
 
@@ -94,6 +96,112 @@ def test_multiple_markers_fail_with_field_name():
 
     with pytest.raises(ResolveRegistrationError, match='Bad.name'):
         classify_render(Bad)
+
+
+def test_distinct_resolvers_cannot_replace_the_same_validation_key(app):
+    async def public(keys):
+        return dict.fromkeys(keys, 'display')
+
+    async def internal(keys):
+        return dict.fromkeys(keys, 'internal')
+
+    class _Labels(BaseModel):
+        label: Annotated[str, Resolve(resolver=public)] = Field(validation_alias='person_id')
+        note: Annotated[str, Resolve(resolver=internal)] = Field(validation_alias='person_id')
+
+    class _Read(Query[_Labels]):
+        pass
+
+    @app.queries(_Read)
+    async def read() -> dict:
+        raise AssertionError
+
+    with pytest.raises(ResolveRegistrationError, match=r'_Labels.label.*_Labels.note.*person_id'):
+        app.executor_for(_Read)
+
+
+def test_nested_relation_and_local_field_cannot_share_a_column():
+    class _Group(BaseModel):
+        child: Folder = Field(validation_alias='record')
+        record: dict
+
+    with pytest.raises(ResolveRegistrationError, match=r'_Group.child.*_Group.record'):
+        classify_render(_Group)
+
+
+def test_alias_choices_must_not_consume_a_replaced_relation_key():
+    class _Labels(BaseModel):
+        primary: Annotated[str, Resolve(Names)] = Field(validation_alias='id')
+        secondary: int = Field(validation_alias=AliasChoices('other', AliasPath('id', 'value')))
+
+    with pytest.raises(ResolveRegistrationError, match=r'_Labels.primary.*_Labels.secondary'):
+        classify_render(_Labels)
+
+    class _Ambiguous(BaseModel):
+        primary: Annotated[str, Resolve(Names)] = Field(validation_alias=AliasChoices('id', 'other'))
+
+    with pytest.raises(ResolveRegistrationError, match=r'_Ambiguous.primary.*string'):
+        classify_render(_Ambiguous)
+
+
+def test_missing_alias_does_not_read_another_fields_input(app):
+    class _Labels(BaseModel):
+        primary: int = Field(validation_alias='label')
+        label: Annotated[str | None, Resolve(Names)] = Field(validation_alias='label_id')
+
+    class _Read(Query[_Labels]):
+        pass
+
+    @app.queries
+    async def names(q: Names) -> dict[int, str]:
+        raise AssertionError('The label_id input is absent.')
+
+    @app.queries(_Read)
+    async def read() -> dict:
+        return {'label': 42}
+
+    result = asyncio.run(app.executor_for(_Read)().fetch(_Read()))
+    assert result.primary == 42 and result.label is None
+
+
+def test_populate_by_name_preserves_an_unambiguous_name_fallback(app):
+    class _Labels(BaseModel, populate_by_name=True):
+        label: Annotated[str, Resolve(Names)] = Field(validation_alias='label_id')
+
+    class _Read(Query[list[_Labels]]):
+        pass
+
+    @app.queries
+    async def names(q: Names) -> dict[int, str]:
+        return {key: str(key) for key in q.ids}
+
+    @app.queries(_Read)
+    async def read() -> list[dict]:
+        return [{'label': 42}, {'label': 43, 'label_id': 44}]
+
+    result = asyncio.run(app.executor_for(_Read)().fetch(_Read()))
+    assert [row.label for row in result] == ['42', '44']
+
+
+def test_two_local_fields_may_still_read_one_key_beside_a_relation(app):
+    class _Labels(BaseModel):
+        first: int = Field(validation_alias='id')
+        second: int = Field(validation_alias='id')
+        label: Annotated[str, Resolve(Names)] = Field(validation_alias='label_id')
+
+    class _Read(Query[_Labels]):
+        pass
+
+    @app.queries
+    async def names(q: Names) -> dict[int, str]:
+        return {key: str(key) for key in q.ids}
+
+    @app.queries(_Read)
+    async def read() -> dict:
+        return {'id': 42, 'label_id': 7}
+
+    result = asyncio.run(app.executor_for(_Read)().fetch(_Read()))
+    assert result.model_dump() == {'first': 42, 'second': 42, 'label': '7'}
 
 
 def test_missing_forward_reference_reports_the_model():
