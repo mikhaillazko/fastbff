@@ -85,52 +85,119 @@ def teams() -> list[TeamRow]:
 
 app = FastBFF()
 app.include_router(router)
-assert_type(app.explain(Teams), QueryPlan)
+
+
+def check_plan() -> None:
+    plan = app.explain(Teams)
+
+    assert_type(plan, QueryPlan)
+
+
+async def check_decorated_handlers() -> None:
+    query = People(ids=frozenset({3}))
+
+    people_by_id = await people(query)
+    rows = teams()
+
+    assert_type(people_by_id, dict[int, Person])
+    assert_type(rows, list[TeamRow])
+
+
+def check_executor_factories() -> None:
+    annotations = app.query_annotations
+
+    mock = QueryExecutorMock.create(annotations, strict=True)
+    executor = app.executor_for(Teams)()
+
+    assert_type(mock, QueryExecutorMock)
+    assert_type(executor, QueryExecutor)
 
 
 async def check_fetch(ex: QueryExecutor, mock: QueryExecutorMock) -> None:
     query = People(ids=frozenset({3}))
-    assert_type(await people(query), dict[int, Person])
-    assert_type(teams(), list[TeamRow])
-    assert_type(await ex.fetch(query), dict[int, Person])
-    assert_type(await ex.fetch(Teams()), list[Team])
-    assert_type(await mock.fetch(Teams()), list[Team])
-    assert_type(QueryExecutorMock.create(app.query_annotations, strict=True), QueryExecutorMock)
-    assert_type(app.executor_for(Teams)(), QueryExecutor)
+
+    people_by_id = await ex.fetch(query)
+    rendered = await ex.fetch(Teams())
+    stubbed = await mock.fetch(Teams())
+
+    assert_type(people_by_id, dict[int, Person])
+    assert_type(rendered, list[Team])
+    assert_type(stubbed, list[Team])
+
+
+async def check_projected_fetch(ex: QueryExecutor, mock: QueryExecutorMock) -> None:
     detail = app.project(Teams, into=Summary)
-    assert_type(detail, Projection[Teams, list[Summary]])
+    first = app.project(First, into=Team)
     mock.stub_projection(detail, [Summary(owner=1)])
-    mock.stub_projection(app.project(First, into=Team), None)
-    assert_type(await detail.fetch(ex, Teams()), list[Summary])
-    assert_type(await app.project(Rows, into=Summary).fetch(ex, Rows()), list[Summary])
-    assert_type(await app.project(First, into=Team).fetch(ex, First()), Team | None)
-    assert_type(await app.project(Single, into=Team).fetch(ex, Single()), Team)
-    assert_type(await app.project(MaybeRows, into=Team).fetch(ex, MaybeRows()), list[Team] | None)
-    assert_type(app.project(Rows, into=Team, via=(People,)), Projection[Rows, list[Team]])
+    mock.stub_projection(first, None)
+
+    details = await detail.fetch(ex, Teams())
+    summaries = await app.project(Rows, into=Summary).fetch(ex, Rows())
+    optional_team = await first.fetch(ex, First())
+    team = await app.project(Single, into=Team).fetch(ex, Single())
+    optional_teams = await app.project(MaybeRows, into=Team).fetch(ex, MaybeRows())
+    discovered = app.project(Rows, into=Team, via=(People,))
+
+    assert_type(detail, Projection[Teams, list[Summary]])
+    assert_type(details, list[Summary])
+    assert_type(summaries, list[Summary])
+    assert_type(optional_team, Team | None)
+    assert_type(team, Team)
+    assert_type(optional_teams, list[Team] | None)
+    assert_type(discovered, Projection[Rows, list[Team]])
+
+
+def check_profile() -> None:
     with profile() as trace:
-        assert_type(trace, ExecutionProfile)
-        assert_type(trace.spans, tuple[ProfileSpan, ...])
-        assert_type(trace.queries_for(Team, 'owner'), tuple[QueryEvent, ...])
-        assert_type(trace.calls_for(People), int)
+        spans = trace.spans
+        owner_queries = trace.queries_for(Team, 'owner')
+        calls = trace.calls_for(People)
+
+    assert_type(trace, ExecutionProfile)
+    assert_type(spans, tuple[ProfileSpan, ...])
+    assert_type(owner_queries, tuple[QueryEvent, ...])
+    assert_type(calls, int)
 
 
 def check_sync_fetch(sync: SyncQueryExecutor) -> None:
-    assert_type(sync.fetch(Teams()), list[Team])
-    assert_type(app.project(Rows, into=Team).fetch_sync(sync, Rows()), list[Team])
+    view = app.project(Rows, into=Team)
+
+    rendered = sync.fetch(Teams())
+    projected = view.fetch_sync(sync, Rows())
+
+    assert_type(rendered, list[Team])
+    assert_type(projected, list[Team])
 
 
-def check_projections(
-    converter: SqlalchemyConverter, statement: Select[Any], table: Table, selection: SourceSelection
-) -> None:
-    assert_type(selection.columns, tuple[str, ...] | None)
-    assert_type(selection.derived, frozenset[str])
+def check_source_selection(converter: SqlalchemyConverter, table: Table, selection: SourceSelection) -> None:
+    columns = selection.columns
+    derived = selection.derived
     page = select_page(table, selection, columns=('id', 'owner'), filters={'owner': 3}, order_by=('-id',), limit=10)
+    rows = converter.execute_all(page, row_type=TeamRow)
+
+    assert_type(columns, tuple[str, ...] | None)
+    assert_type(derived, frozenset[str])
     assert_type(page, Select)
-    assert_type(converter.execute_all(page, row_type=TeamRow), list[TeamRow])
-    assert_type(converter.execute_all(statement), list[dict[str, Any]])
-    assert_type(converter.execute_one(statement), dict[str, Any] | None)
-    assert_type(converter.execute_all(statement, row_type=TeamRow), list[TeamRow])
-    assert_type(converter.execute_one(statement, row_type=TeamRow), TeamRow | None)
+    assert_type(rows, list[TeamRow])
+
+
+def check_projections(converter: SqlalchemyConverter, statement: Select[Any]) -> None:
+    raw_rows = converter.execute_all(statement)
+    raw_row = converter.execute_one(statement)
+    typed_rows = converter.execute_all(statement, row_type=TeamRow)
+    typed_row = converter.execute_one(statement, row_type=TeamRow)
+
+    assert_type(raw_rows, list[dict[str, Any]])
+    assert_type(raw_row, dict[str, Any] | None)
+    assert_type(typed_rows, list[TeamRow])
+    assert_type(typed_row, TeamRow | None)
+
+
+def check_multi_column_projection(converter: SqlalchemyConverter) -> None:
     two_columns = select(literal(1).label('id'), literal(2).label('owner'))
-    assert_type(converter.execute_all(two_columns), list[dict[str, Any]])
-    assert_type(converter.execute_one(two_columns, row_type=TeamRow), TeamRow | None)
+
+    rows = converter.execute_all(two_columns)
+    row = converter.execute_one(two_columns, row_type=TeamRow)
+
+    assert_type(rows, list[dict[str, Any]])
+    assert_type(row, TeamRow | None)

@@ -60,34 +60,17 @@ def client(engine: Engine, captured_sql: list[str]) -> Iterator[TestClient]:
         yield http
 
 
-def test_http_route_returns_expected_payload(client: TestClient, captured_sql: list[str]) -> None:
-    # Act
-    response = client.get('/teams')
-
-    # Assert
-    assert response.status_code == 200
-    assert response.json() == [
+@pytest.mark.parametrize('path', ['/teams', '/teams-async'], ids=['sync', 'async'])
+def test_teams_route_fetches_all_owners_in_one_query(client: TestClient, captured_sql: list[str], path: str) -> None:
+    expected = [
         {'id': 1, 'owner': {'id': 10, 'name': 'u10'}},
         {'id': 2, 'owner': {'id': 20, 'name': 'u20'}},
         {'id': 3, 'owner': {'id': 10, 'name': 'u10'}},
     ]
-    # Assert — overlapping owner ids collapse into a single bulk SELECT against users.
-    user_selects = [statement for statement in captured_sql if 'FROM users' in statement]
-    assert len(user_selects) == 1
 
+    response = client.get(path)
 
-def test_async_route_returns_expected_payload(client: TestClient, captured_sql: list[str]) -> None:
-    """The async endpoint (`await fetch`) returns the same payload and holds the
-    same single-bulk-SELECT N+1 contract as the sync route."""
-    # Act
-    response = client.get('/teams-async')
-
-    # Assert
     assert response.status_code == 200
-    assert response.json() == [
-        {'id': 1, 'owner': {'id': 10, 'name': 'u10'}},
-        {'id': 2, 'owner': {'id': 20, 'name': 'u20'}},
-        {'id': 3, 'owner': {'id': 10, 'name': 'u10'}},
-    ]
+    assert response.json() == expected
     user_selects = [statement for statement in captured_sql if 'FROM users' in statement]
     assert len(user_selects) == 1

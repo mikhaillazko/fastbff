@@ -62,9 +62,13 @@ def test_default_serializes_batches_sharing_a_session():
         events.append('second')
         return {key: key for key in ids}
 
-    with TestClient(_app(first, second)) as client:
-        assert client.get('/').json() == [{'a': 1, 'b': 1}, {'a': 1, 'b': 2}]
+    api = _app(first, second)
 
+    with TestClient(api) as client:
+        response = client.get('/')
+
+    assert response.status_code == 200
+    assert response.json() == [{'a': 1, 'b': 1}, {'a': 1, 'b': 2}]
     assert sessions[0] is sessions[1]
     assert events == ['first started', 'first done', 'second', 'closed']
 
@@ -78,8 +82,13 @@ def test_parallel_opt_in_lets_independent_batches_overlap():
         await asyncio.wait_for(rendezvous.wait(), timeout=3)
         return {key: key for key in ids}
 
-    with TestClient(_app(fetch, fetch, parallel=True)) as client:
-        assert client.get('/').json() == [{'a': 1, 'b': 1}, {'a': 1, 'b': 2}]
+    api = _app(fetch, fetch, parallel=True)
+
+    with TestClient(api) as client:
+        response = client.get('/')
+
+    assert response.status_code == 200
+    assert response.json() == [{'a': 1, 'b': 1}, {'a': 1, 'b': 2}]
     assert calls == [{1}, {1, 2}]
 
 
@@ -106,10 +115,13 @@ def test_sibling_cleanup_precedes_dependency_cleanup_and_preserves_http_error():
         finally:
             events.append('finished')
 
-    with TestClient(_app(first, second, parallel=True)) as client:
+    api = _app(first, second, parallel=True)
+
+    with TestClient(api) as client:
         response = client.get('/')
-        assert response.status_code == 409
-        assert response.json() == {'detail': 'conflict'}
+
+    assert response.status_code == 409
+    assert response.json() == {'detail': 'conflict'}
     assert events == ['finished', 'closed']
 
 
@@ -137,14 +149,19 @@ def test_running_sync_worker_finishes_before_dependency_cleanup():
 
     def second(ids, dep: Annotated[str, Depends(resource)]):
         started.set()
-        assert release.wait(3)
+        if not release.wait(3):
+            raise TimeoutError('Worker was never released')
         events.append('finished')
         return {}
 
-    with TestClient(_app(first, second, parallel=True)) as client:
+    api = _app(first, second, parallel=True)
+
+    with TestClient(api) as client:
         response = client.get('/')
-        assert response.status_code == 409
-        assert events == ['finished', 'closed']
+        events_at_response = events.copy()
+
+    assert response.status_code == 409
+    assert events_at_response == ['finished', 'closed']
 
 
 def test_simultaneous_errors_are_preserved():
@@ -153,6 +170,9 @@ def test_simultaneous_errors_are_preserved():
     async def fail(ids):
         raise ValueError(f'field {len(ids)}')
 
-    with TestClient(_app(fail, fail, parallel=True)) as client, pytest.raises(ExceptionGroup) as info:
+    api = _app(fail, fail, parallel=True)
+
+    with TestClient(api) as client, pytest.raises(ExceptionGroup) as info:
         client.get('/')
+
     assert {str(exc) for exc in info.value.exceptions} == {'field 1', 'field 2'}

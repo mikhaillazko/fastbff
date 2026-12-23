@@ -519,7 +519,8 @@ class BrowseTeams(Query[list[TeamSlice]]):
 
 
 def team_pages(
-    teams: Table, sessions: Callable[[], Session],
+    teams: Table,
+    sessions: Callable[[], Session],
 ) -> Projection[BrowseTeams, list[TeamSummary]]:
     @bff.queries
     def browse(q: BrowseTeams, selection: SourceSelection) -> list[TeamSlice]:
@@ -568,8 +569,11 @@ from fastbff import QueryExecutorMock
 
 mock = QueryExecutorMock(strict=True)
 mock.stub_query(FetchUsers, {10: User(id=10, name='test')})
+
 result = asyncio.run(mock.fetch(FetchUsers(ids=frozenset({10}))))
+
 assert result[10].name == 'test'
+
 mock.reset_mock()
 ```
 
@@ -644,8 +648,9 @@ from fastbff import profile
 
 
 async def check_cards() -> None:
+    ex = cards.provider()
+
     with profile() as trace:
-        ex = cards.provider()
         await cards.fetch(ex, ReadTeams())
         await cards.fetch(ex, ReadTeams())
 
