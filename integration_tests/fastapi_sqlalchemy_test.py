@@ -6,6 +6,8 @@ payload and the N+1 contract: a single bulk ``SELECT ... FROM users``
 covers the whole page even when rows share owner ids.
 """
 
+from collections.abc import Iterator
+
 import pytest
 from fastapi.testclient import TestClient
 from sample_app import Base
@@ -19,10 +21,10 @@ from sqlalchemy.orm import Session
 
 
 @pytest.fixture()
-def engine() -> Engine:
-    # The module-level StaticPool engine keeps one in-memory connection for the
-    # whole process, so reset the schema per test to keep seed data isolated.
-    Base.metadata.drop_all(db_engine)
+def engine(request: pytest.FixtureRequest) -> Engine:
+    # The engine is shared by the sample app. Disposing its StaticPool
+    # discards the in-memory database after each scenario, even on failure.
+    request.addfinalizer(db_engine.dispose)
     Base.metadata.create_all(db_engine)
     with Session(db_engine) as session:
         session.add_all(
@@ -39,19 +41,23 @@ def engine() -> Engine:
 
 
 @pytest.fixture()
-def captured_sql(engine: Engine) -> list[str]:
+def captured_sql(engine: Engine) -> Iterator[list[str]]:
     statements: list[str] = []
 
     @event.listens_for(engine, 'before_cursor_execute')
     def _capture(conn, cursor, statement, params, context, executemany) -> None:
         statements.append(statement)
 
-    return statements
+    try:
+        yield statements
+    finally:
+        event.remove(engine, 'before_cursor_execute', _capture)
 
 
 @pytest.fixture()
-def client(engine: Engine, captured_sql: list[str]) -> TestClient:
-    return TestClient(fastapi_app)
+def client(engine: Engine, captured_sql: list[str]) -> Iterator[TestClient]:
+    with TestClient(fastapi_app) as http:
+        yield http
 
 
 def test_http_route_returns_expected_payload(client: TestClient, captured_sql: list[str]) -> None:

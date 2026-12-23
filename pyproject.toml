@@ -1,7 +1,7 @@
 [project]
 name = "fastbff"
 version = "0.3.0"
-description = "Simple back-end for front-end using Pydantic. Declarative data composition with typed transformers, dependency injection, and automatic N+1 avoidance."
+description = "Typed queries, batched relations and request-local caching for Pydantic and FastAPI."
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "MIT" }
@@ -22,11 +22,9 @@ classifiers = [
     "Framework :: Pydantic :: 2",
 ]
 dependencies = [
-    "pydantic>=2.0,<3",
+    "pydantic>=2.0.2,<3",
     "fastapi>=0.100",
-    # Async dispatch bridges coroutines from worker threads onto the running
-    # loop with anyio (the same primitive Starlette uses for sync endpoints),
-    # so it must be backend-agnostic and explicit rather than transitive.
+    # The sync facade uses the same worker-to-loop bridge as Starlette.
     "anyio>=3.4",
 ]
 
@@ -50,6 +48,8 @@ dev = [
     "pre-commit>=3.7",
     "sqlalchemy>=2.0",
     "httpx>=0.27",
+    "httpx2>=2.0",
+    "hypothesis>=6.100",
 ]
 
 [tool.hatch.build.targets.sdist]
@@ -71,6 +71,7 @@ exclude = [
 [tool.pytest.ini_options]
 testpaths = ["fastbff", "."]
 python_files = ["*_test.py"]
+filterwarnings = ["error::ResourceWarning", "error::pytest.PytestUnraisableExceptionWarning"]
 
 [tool.coverage.run]
 source = ["fastbff"]
@@ -106,13 +107,5 @@ force-single-line = true
 quote-style = "single"
 
 [tool.ty.src]
-include = ["fastbff"]
+include = ["fastbff", "integration_tests/typing_contracts.py"]
 exclude = ["**/*_test.py"]
-
-[tool.ty.rules]
-# ty is strict by default; these rules conflict with Pydantic/FastAPI runtime
-# dynamism (Annotated aliases, model_fields on generic metaclasses, etc.).
-unresolved-attribute = "warn"
-invalid-return-type = "warn"
-invalid-type-form = "warn"
-invalid-method-override = "warn"

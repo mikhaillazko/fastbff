@@ -2,11 +2,11 @@
 
 | Field      | Value                                       |
 |------------|---------------------------------------------|
-| Status     | Proposed                                    |
+| Status     | Historical. See [current decisions](../../TODO.md) |
 | Deciders   | maintainers                                 |
 | Date       | 2026-05-04                                  |
 | Supersedes | —                                           |
-| Related    | `TODO.md` P0 #2 (DI integration coupling)   |
+| Related    | [Provider guide](../../README.md#fastapi-integration) |
 
 ## Context
 

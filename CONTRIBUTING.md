@@ -39,7 +39,7 @@ uv run pre-commit install   # optional: run the checks on every commit
 
 ## Running the checks
 
-CI runs exactly what `pre-commit` runs, so the fastest way to match CI is:
+Run the local formatting, lint and type hooks with
 
 ```bash
 uv run pre-commit run --all-files
@@ -49,20 +49,23 @@ Or run each tool directly:
 
 ```bash
 uv run pytest                                    # full suite (unit + integration)
-uv run pytest fastbff/router_test.py             # one module
-uv run pytest fastbff/router_test.py::test_name  # one test
+uv run pytest fastbff/core/registry_test.py
+uv run pytest fastbff/core/registry_test.py::test_query_type_registered_in_app
 uv run pytest --cov=fastbff --cov-report=term-missing  # with coverage
 
 uv run ruff check . --fix     # lint + autofix
 uv run ruff format .          # format
-uv run ty check fastbff       # type check (the package only, not tests)
+uv run ty check               # package and consumer type contracts
 ```
 
 Coverage has a floor (`fail_under` in `pyproject.toml`); new code should not
 drop total coverage below it. Ratchet the floor up when you meaningfully raise
 coverage.
 
-The CI matrix runs Python **3.12, 3.13, and 3.14**.
+The locked CI matrix runs Python **3.12, 3.13, and 3.14**. Two further
+jobs install the minimum and latest compatible framework stacks without
+the development lock. Use feature checks for tests specific to a newer
+FastAPI. See [the work log](TODO.md) for the tested combinations.
 
 ## Test layout and conventions
 
@@ -70,11 +73,13 @@ The CI matrix runs Python **3.12, 3.13, and 3.14**.
 (configured in `pyproject.toml`):
 
 - **Unit tests** are colocated with the module they exercise
-  (`fastbff/router.py` → `fastbff/router_test.py`).
+  (`fastbff/core/registry.py` → `fastbff/core/registry_test.py`).
 - **Integration tests** live in `integration_tests/` and assemble a real
   fastbff app on FastAPI + SQLAlchemy + SQLite. `integration_tests/sample_app.py`
   is the shared fixture; tests drive it through `TestClient`.
-- Sdist/wheel builds exclude `**/*_test.py`.
+- `integration_tests/typing_contracts.py` uses `assert_type` to protect
+  application-facing types. `integration_tests/readme_test.py` runs the
+  quickstart. Sdist and wheel builds exclude `**/*_test.py`.
 
 Follow the existing test style:
 
@@ -93,10 +98,8 @@ Follow the existing test style:
 - **single-quote** string formatting.
 - line length 120 (`E501` is ignored, but keep lines reasonable).
 
-`ty` runs in `warn` mode for a few rules that conflict with Pydantic/FastAPI
-runtime dynamism (`unresolved-attribute`, `invalid-return-type`,
-`invalid-type-form`, `invalid-method-override`). Don't tighten those without
-checking what breaks.
+Keep static checks enabled for the library and the consumer type
+contracts. Confine runtime signature generation to the FastAPI adapter.
 
 ## Commits and pull requests
 

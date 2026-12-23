@@ -5,6 +5,51 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Changed
+
+- **Sibling relations run sequentially by default.** Choose
+  `FastBFF(parallel=True)` only when all dependencies used concurrently
+  support it. Sync workers have separate capacity and no thread affinity.
+- All query results undergo Pydantic output validation before caching.
+  Annotate raw DTO rows with a mapping or `TypedDict`. Invalid scalar,
+  entity and collection results can now raise `ValidationError`.
+- An entity handler must take its query and declare a compatible ID
+  collection. Resolve targets must be constructible from their IDs.
+  Iterable entity inputs are materialized during validation.
+- The minimum Pydantic version is 2.0.2. FastAPI 0.100 remains supported.
+  The development lock uses FastAPI 0.168.4.
+
+### Added
+
+- `executor_for` and `sync_executor_for` expose a route's query graph to
+  FastAPI and OpenAPI. Add any dynamically fetched queries as explicit
+  roots. Existing `mount` and class-based injection still load the full graph.
+- `Query.cache_key()` supports custom identities. `QueryCycleError`
+  diagnoses cyclic waits, and `ResolveError` identifies invalid relations.
+- `QueryExecutorMock(strict=True)` blocks unstubbed calls. Resetting or
+  changing stubs clears cached results.
+- Optional `on_event` observers receive `QueryEvent` and `ResolveEvent`.
+- SQLAlchemy `row_type=` validates projected rows and infers their type.
+
+### Fixed
+
+- Preserve FastAPI dependency markers, security scopes and concurrency
+  limits. Propagate `bind` to mounted hosts and preserve explicit overrides.
+- Handle recursive DTOs, generic output models, aliases, duplicate IDs
+  and missing rows without attaching execution state to application models.
+- Separate typed cache identities, isolate waiter cancellation and
+  reserve overlapping ID batches without holding locks around handlers.
+- Join cancelled siblings and active sync workers before dependency cleanup.
+  Reject invalid handlers and router merges before publishing a new plan.
+
+### Deprecated
+
+- The SQLAlchemy converter's `return_type` argument still returns
+  dictionaries and emits `DeprecationWarning`. Omit it for dictionaries
+  or pass `row_type=` for validated raw rows.
+
 ## [0.3.0] - 2026-07-13
 
 Ground-up rework of the executor core and composition model (ADR 0002). This is

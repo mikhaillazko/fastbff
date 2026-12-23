@@ -2,11 +2,11 @@
 
 | Field      | Value                                                                              |
 |------------|------------------------------------------------------------------------------------|
-| Status     | Accepted                                                                           |
+| Status     | Accepted for 0.3. See [current decisions](../../TODO.md) for subsequent changes |
 | Deciders   | maintainers                                                                        |
 | Date       | 2026-07-13                                                                         |
 | Supersedes | —                                                                                  |
-| Related    | ADR 0001 (DI rework) — Option D interacts with Decision 1; `TODO.md` P0 #1, P0 #2  |
+| Related    | [Resource ownership](../../README.md#concurrency-and-resource-ownership) |
 
 ## Context
 

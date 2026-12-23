@@ -7,6 +7,7 @@ singletons. Tests import :data:`fastapi_app` and drive it through ``TestClient``
 
 from collections.abc import Iterator
 from typing import Annotated
+from typing import TypedDict
 
 from fastapi import Depends
 from fastapi import FastAPI
@@ -114,10 +115,15 @@ class FetchTeams(Query[list[TeamDTO]]):
     pass
 
 
+class TeamRaw(TypedDict):
+    id: int
+    owner: int
+
+
 @query_router.queries(FetchTeams)
-def fetch_teams(sqlalchemy_converter: SqlalchemyConverterDep) -> list[TeamDTO]:
+def fetch_teams(sqlalchemy_converter: SqlalchemyConverterDep) -> list[TeamRaw]:
     statement = select(TeamRow.id, TeamRow.owner_id.label('owner'))
-    return sqlalchemy_converter.execute_all(statement, list[TeamDTO])
+    return sqlalchemy_converter.execute_all(statement, row_type=TeamRaw)
 
 
 # --- HTTP + mount -------------------------------------------------------------
