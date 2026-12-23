@@ -77,6 +77,14 @@ class NestedField(FieldPlan):
 type FieldGroup = NestedField | tuple[ResolveField, ...]
 
 
+def _can_batch(query: type) -> bool:
+    if not issubclass(query, EntityQuery) or not query.batch_fields or len(query.model_fields) != 1:
+        return False
+    # A union can exceed a maximum or hide an individual field's shortfall.
+    (ids,) = query.model_fields.values()
+    return not any(hasattr(m, 'min_length') or hasattr(m, 'max_length') for m in ids.metadata)
+
+
 def _field_groups(fields: tuple[ResolveField | NestedField, ...]) -> tuple[FieldGroup, ...]:
     """Only ID-only queries can share a batch without evaluating extra defaults."""
     groups: list[NestedField | list[ResolveField]] = []
@@ -86,13 +94,7 @@ def _field_groups(fields: tuple[ResolveField | NestedField, ...]) -> tuple[Field
             groups.append(item)
             continue
         query = item.resolve.query_type
-        if (
-            query is not None
-            and issubclass(query, EntityQuery)
-            and query.batch_fields
-            and len(query.model_fields) == 1
-            and not any(hasattr(m, 'max_length') for m in next(iter(query.model_fields.values())).metadata)
-        ):
+        if query is not None and _can_batch(query):
             if query not in by_query:
                 by_query[query] = []
                 groups.append(by_query[query])

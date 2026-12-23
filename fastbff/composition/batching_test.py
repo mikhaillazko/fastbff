@@ -5,6 +5,7 @@ from typing import Annotated
 import pytest
 from pydantic import BaseModel
 from pydantic import Field
+from pydantic import ValidationError
 
 from fastbff import EntityQuery
 from fastbff import FastBFF
@@ -124,6 +125,31 @@ def test_independent_inputs_constrained_collections_and_opt_out_stay_separate(ap
 
     assert asyncio.run(app.executor_for(Read)().fetch(Read())) == Pair(a='1', b='2')
     assert calls == [{1}, {2}]
+
+
+def test_sibling_keys_cannot_satisfy_another_fields_minimum_length(app):
+    class _Minimum(_Users):
+        ids: frozenset[int] = Field(min_length=2)
+
+    class _Pair(BaseModel):
+        a: Annotated[str, Resolve(_Minimum)]
+        b: Annotated[str, Resolve(_Minimum)]
+
+    class _Read(Query[_Pair]):
+        pass
+
+    @app.queries
+    async def users(q: _Minimum) -> dict[int, str]:
+        raise AssertionError('The individual field must validate before loading.')
+
+    @app.queries(_Read)
+    async def read() -> dict:
+        return {'a': 1, 'b': 2}
+
+    with pytest.raises(ValidationError) as error:
+        asyncio.run(app.executor_for(_Read)().fetch(_Read()))
+    assert error.value.errors()[0]['loc'] == ('ids',)
+    assert 'While resolving _Pair.a.' in error.value.__notes__
 
 
 @pytest.mark.parametrize('failure', [LookupError, asyncio.CancelledError])

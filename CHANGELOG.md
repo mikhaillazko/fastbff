@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Sibling fields using the same ID-only entity query share a lookup.
+  Collections with declared length bounds keep per-field validation.
   Set `batch_fields = False` on the loader to preserve separate calls.
 - `EntityQuery.max_batch_size` can bound backend requests for missing IDs.
 - **Sibling relations run sequentially by default.** Choose

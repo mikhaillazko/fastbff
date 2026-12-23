@@ -37,6 +37,8 @@ Each step gets its own commit with its tests and a decision record here.
 - [x] P7 Let capable sources do less work. Exercise column selection and
   filtering, ordering and pagination with SQLAlchemy and SQLite. Protect
   relation keys and reject unsafe operations on derived fields.
+- [x] P8 Preserve per-field minimum lengths when planning sibling batches.
+- [ ] P9 Prevent conflicting writes to one raw column during relation loading.
 
 Run focused regressions and the full locked suite as each step lands.
 Finish with lint, formatting, consumer typing, compatibility checks on
@@ -156,6 +158,14 @@ one detail batch of three IDs. Verified bound filters, NULL, repeated
 page reads, defaults, computed fields and the runnable README examples.
 All 255 tests passed on Python 3.12. All 27 focused checks passed on
 Python 3.14 and the minimum stack. Both consumer typing checks passed.
+
+#### P8 · Per-field validation after the combined review
+
+A probe with one key per role satisfied a two-key minimum only when
+the roles were pooled. Keep loaders with a declared minimum or maximum
+length out of shared batches. The regression now fails validation on
+the first role before invoking the loader. All 256 tests passed on
+Python 3.12. All 14 batching tests passed on the minimum stack.
 
 ## Progress
 

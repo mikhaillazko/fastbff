@@ -410,7 +410,7 @@ keys. Choose a custom resolver for transformations.
 Sibling batching requires that a key's result be independent of other
 keys in the batch. Set `batch_fields = False` on an entity query to keep
 its field calls separate. Queries with additional input fields, ID
-collections with a declared maximum length and custom resolvers stay
+collections with a declared minimum or maximum length and custom resolvers stay
 separate automatically. The request cache still reuses overlapping IDs.
 
 Set `max_batch_size = 100` on an entity query to limit each backend call
