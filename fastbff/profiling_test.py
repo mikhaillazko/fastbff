@@ -35,7 +35,8 @@ class Card(BaseModel):
     reviewers: Annotated[list[str], Resolve(Directory)]
 
 
-def test_shared_fields_link_to_a_single_fetch_with_multiple_miss_chunks():
+@pytest.fixture()
+def card_projection():
     observed = []
     app = FastBFF(on_event=observed.append)
 
@@ -47,41 +48,95 @@ def test_shared_fields_link_to_a_single_fetch_with_multiple_miss_chunks():
     async def page() -> list[dict]:
         return [{'owner': 'private-id', 'reviewers': ['a', 'b', 'c', 'a', 'private-id']}]
 
-    view = app.project(Page, into=Card)
+    return app.project(Page, into=Card), observed
 
-    async def run():
-        ex = view.provider()
-        await ex.fetch(Directory(ids={'a'}))
-        with profile() as trace:
-            assert (await view.fetch(ex, Page()))[0].owner == 'private-result'
-            await view.fetch(ex, Page())
-        await ex.fetch(Directory(ids={'private-id'}))
-        return trace
 
-    trace = asyncio.run(run())
+@pytest.mark.anyio
+async def test_profile_orders_spans_and_counts_miss_chunks_within_its_scope(card_projection):
+    # Arrange
+    view, observed = card_projection
+    ex = view.provider()
+    await ex.fetch(Directory(ids={'a'}))
+
+    # Act
+    with profile() as trace:
+        rows = await view.fetch(ex, Page())
+        await view.fetch(ex, Page())
+    # The observer also receives calls made on either side of the profile.
+    await ex.fetch(Directory(ids={'private-id'}))
+
+    # Assert
+    assert rows[0].owner == 'private-result'
     first, fields, batch, hit = trace.spans
     assert [s.span_id for s in trace.spans] == [1, 2, 3, 4]
     assert [s.parent_id for s in trace.spans] == [None, first.span_id, fields.span_id, None]
     assert [s.start_seconds for s in trace.spans] == sorted(s.start_seconds for s in trace.spans)
     assert first.events[0].view is Card
-    assert [(e.field, e.batch_size) for e in fields.events] == [('owner', 1), ('reviewers', 4)]
-    assert trace.queries_for(Card, 'owner') == trace.queries_for(Card, 'reviewers') == batch.events
-    assert trace.queries_for(Card, 'absent') == ()
     (event,) = batch.events
     assert (event.query_type, event.cache, event.requested, event.missing) == (Directory, 'partial', 4, 3)
     assert trace.calls_for(Directory) == event.handler_calls == 2
     assert trace.calls_for(Page) == 1
-    assert hit.events[0].cache == 'hit' and hit.events[0].handler_calls == 0
+    assert hit.events[0].cache == 'hit'
+    assert hit.events[0].handler_calls == 0
     assert observed[1:-1] == [event, *fields.events, *first.events, *hit.events]
+
+
+@pytest.fixture()
+async def card_profile(card_projection):
+    view, _ = card_projection
+    executor = view.provider()
+    await executor.fetch(Directory(ids={'a'}))
+    with profile() as trace:
+        await view.fetch(executor, Page())
+    return trace
+
+
+@pytest.mark.anyio
+async def test_shared_fields_link_to_a_single_fetch_with_multiple_miss_chunks(card_profile):
+    # Arrange
+    _, fields, batch = card_profile.spans
+
+    # Act
+    owner = card_profile.queries_for(Card, 'owner')
+    reviewers = card_profile.queries_for(Card, 'reviewers')
+    absent = card_profile.queries_for(Card, 'absent')
+
+    # Assert
+    assert [(e.field, e.batch_size) for e in fields.events] == [('owner', 1), ('reviewers', 4)]
+    assert owner == reviewers == batch.events
+    assert absent == ()
+
+
+@pytest.mark.anyio
+async def test_recorded_spans_are_frozen(card_profile):
+    # Arrange
+    first = card_profile.spans[0]
+
+    # Act
     with pytest.raises(FrozenInstanceError):
         first.parent_id = 5
-    exported = trace.to_dict()
+
+    # Assert
+    assert first.parent_id is None
+
+
+@pytest.mark.anyio
+async def test_profile_export_uses_qualified_names_and_omits_private_data(card_profile):
+    # Arrange
+    private_prefix = 'private-'
+
+    # Act
+    exported = card_profile.to_dict()
+
+    # Assert
     assert exported['spans'][0]['events'][0]['view'].endswith('.Card')
-    assert 'private-' not in json.dumps(exported)
-    assert 'private-' not in repr(trace.spans)
+    assert private_prefix not in json.dumps(exported)
+    assert private_prefix not in repr(card_profile.spans)
 
 
-def test_parallel_resolvers_keep_dynamic_fetches_under_the_correct_parent():
+@pytest.mark.anyio
+async def test_parallel_resolvers_keep_dynamic_fetches_under_the_correct_parent():
+    # Arrange
     app = FastBFF(parallel=True)
 
     @app.queries
@@ -102,17 +157,24 @@ def test_parallel_resolvers_keep_dynamic_fetches_under_the_correct_parent():
         return [{'owner': 'a', 'reviewer': 'a', 'empty': None}]
 
     view = app.project(Page, into=Row, include=(Directory,))
+    executor = view.provider()
+
+    # Act
     with profile() as trace:
-        asyncio.run(view.fetch(view.provider(), Page()))
+        await view.fetch(executor, Page())
     (owner,) = trace.queries_for(Row, 'owner')
     (reviewer,) = trace.queries_for(Row, 'reviewer')
+
+    # Assert
     assert {owner.cache, reviewer.cache} == {'shared', 'miss'}
     assert trace.calls_for(Directory) == owner.handler_calls + reviewer.handler_calls == 1
     assert trace.queries_for(Row, 'empty') == ()
     assert len(trace.spans) == 6
 
 
-def test_profiles_are_local_to_concurrent_requests_and_restore_outer_context(app):
+@pytest.mark.anyio
+async def test_profiles_are_local_to_concurrent_requests_and_restore_outer_context(app):
+    # Arrange
     entered, finish = asyncio.Event(), asyncio.Event()
 
     @app.queries
@@ -124,24 +186,31 @@ def test_profiles_are_local_to_concurrent_requests_and_restore_outer_context(app
 
     async def request(keys):
         with profile() as trace:
-            await app.finalize()().fetch(Directory(ids=keys))
+            executor = app.finalize()()
+            await executor.fetch(Directory(ids=keys))
         return trace
 
-    async def run():
-        with profile() as outer:
-            first = asyncio.create_task(request({'a'}))
-            await entered.wait()
-            second = await request({'b', 'c', 'd'})
-            finish.set()
-            assert second.calls_for(Directory) == 2
-            assert (await first).calls_for(Directory) == 1
-            await app.finalize()().fetch(Directory(ids=set()))
-        assert len(outer.spans) == 1 and outer.calls_for(Directory) == 0
+    outer_executor = app.finalize()()
 
-    asyncio.run(run())
+    # Act
+    with profile() as outer:
+        first_request = asyncio.create_task(request({'a'}))
+        await entered.wait()
+        second = await request({'b', 'c', 'd'})
+        finish.set()
+        first = await first_request
+        await outer_executor.fetch(Directory(ids=set()))
+
+    # Assert
+    assert second.calls_for(Directory) == 2
+    assert first.calls_for(Directory) == 1
+    assert len(outer.spans) == 1
+    assert outer.calls_for(Directory) == 0
 
 
-def test_errors_and_cancellation_retain_only_exception_types_and_counts(app):
+@pytest.mark.anyio
+async def test_errors_and_cancellation_retain_only_exception_types_and_counts(app):
+    # Arrange
     entered = asyncio.Event()
 
     @app.queries
@@ -152,25 +221,31 @@ def test_errors_and_cancellation_retain_only_exception_types_and_counts(app):
         await asyncio.Event().wait()
         return {}
 
-    async def run():
-        ex = app.finalize()()
-        with profile() as outer:
-            with pytest.raises(LookupError, match='private-message'), profile() as failed:
-                await ex.fetch(Directory(ids={'a'}))
-            task = asyncio.create_task(ex.fetch(Directory(ids={'b'})))
-            await entered.wait()
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await task
-        assert failed.calls_for(Directory) == outer.calls_for(Directory) == 1
-        assert failed.spans[0].events[0].error_type is LookupError
-        assert 'private-message' not in json.dumps(failed.to_dict())
-        assert outer.to_dict()['spans'][0]['events'][0]['status'] == 'cancelled'
+    ex = app.finalize()()
 
-    asyncio.run(run())
+    # Act
+    with profile() as outer:
+        with profile() as failed, pytest.raises(LookupError) as exc_info:
+            await ex.fetch(Directory(ids={'a'}))
+        task = asyncio.create_task(ex.fetch(Directory(ids={'b'})))
+        await entered.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    failed_export = failed.to_dict()
+    outer_export = outer.to_dict()
+
+    # Assert
+    exc_info.match('private-message')
+    assert failed.calls_for(Directory) == outer.calls_for(Directory) == 1
+    assert failed.spans[0].events[0].error_type is LookupError
+    assert 'private-message' not in json.dumps(failed_export)
+    assert outer_export['spans'][0]['events'][0]['status'] == 'cancelled'
 
 
-def test_background_tasks_cannot_change_a_closed_profile(app):
+@pytest.mark.anyio
+async def test_background_tasks_cannot_change_a_closed_profile(app):
+    # Arrange
     entered, finish = asyncio.Event(), asyncio.Event()
 
     @app.queries
@@ -179,24 +254,26 @@ def test_background_tasks_cannot_change_a_closed_profile(app):
         await finish.wait()
         return {}
 
-    async def run():
-        ex = app.finalize()()
+    ex = app.finalize()()
 
-        async def detached():
-            await ex.fetch(Directory(ids={'a'}))
-            await ex.fetch(Directory(ids={'b'}))
+    async def detached():
+        await ex.fetch(Directory(ids={'a'}))
+        await ex.fetch(Directory(ids={'b'}))
 
-        with profile() as trace:
-            task = asyncio.create_task(detached())
-            await entered.wait()
-        finish.set()
-        await task
-        assert trace.spans == ()
+    with profile() as trace:
+        task = asyncio.create_task(detached())
+        await entered.wait()
 
-    asyncio.run(run())
+    # Act
+    finish.set()
+    await task
+
+    # Assert
+    assert trace.spans == ()
 
 
 def test_sync_endpoint_captures_worker_bridge_without_installing_an_observer(app):
+    # Arrange
     api = FastAPI()
 
     @app.queries(Page)
@@ -210,5 +287,10 @@ def test_sync_endpoint_captures_worker_bridge_without_installing_an_observer(app
             ex.fetch(Page())
         return [e.cache for span in trace.spans for e in span.events if isinstance(e, QueryEvent)]
 
+    # Act
     with TestClient(api) as client:
-        assert client.get('/').json() == ['miss', 'hit']
+        response = client.get('/')
+
+    # Assert
+    assert response.status_code == 200
+    assert response.json() == ['miss', 'hit']

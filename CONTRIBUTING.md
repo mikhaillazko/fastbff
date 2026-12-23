@@ -83,7 +83,9 @@ FastAPI. See [the work log](TODO.md) for the tested combinations.
   application-facing types. `integration_tests/readme_test.py` runs the
   quickstart. Sdist and wheel builds exclude `**/*_test.py`.
 
-Follow the existing test style:
+Use [Arrange, Act, Assert (AAA)](AGENTS.md#test-style) for every test.
+Label each phase with a standalone `# Arrange`, `# Act` or `# Assert` comment,
+in that order. Separate phases with blank lines and test one behavior at a time.
 
 - **Name test files for their module:** `foo.py` → `foo_test.py`.
 - **Prefix test-local classes with an underscore** (`_User`, `_FetchUsers`,

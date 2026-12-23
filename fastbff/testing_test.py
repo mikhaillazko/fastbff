@@ -1,11 +1,9 @@
 """Tests for ``QueryExecutorMock`` — stub/reset semantics.
 
-``fetch`` is a coroutine, so each scenario drives it with ``asyncio.run`` — no
-pytest-asyncio plugin required. Stubs short-circuit the real handler on both
+Stubs short-circuit the real handler on both
 direct ``await mock.fetch(...)`` calls and the render pipeline (``Resolve``).
 """
 
-import asyncio
 from dataclasses import dataclass
 from typing import Annotated
 
@@ -37,8 +35,11 @@ class _FetchUsers(EntityQuery[int, _UserDTO]):
     ids: frozenset[int]
 
 
-def test_mock_stub_query_returns_stub_without_calling_handler(app) -> None:
+@pytest.mark.anyio
+async def test_mock_stub_query_returns_stub_without_calling_handler(app) -> None:
     """A stubbed query short-circuits ``fetch`` — the (async) handler never runs."""
+
+    # Arrange
     calls = 0
 
     @app.queries
@@ -51,59 +52,70 @@ def test_mock_stub_query_returns_stub_without_calling_handler(app) -> None:
     stub = _PlainResult(value='stubbed')
     mock.stub_query(_FetchPlainQuery, stub)
 
-    result = asyncio.run(mock.fetch(_FetchPlainQuery(key='real')))
+    # Act
+    result = await mock.fetch(_FetchPlainQuery(key='real'))
 
+    # Assert
     assert result is stub
     assert calls == 0
 
 
-def test_mock_unstubbed_query_falls_through_to_real_handler(app) -> None:
+@pytest.mark.anyio
+async def test_mock_unstubbed_query_falls_through_to_real_handler(app) -> None:
     """An un-stubbed query reaches the real ``QueryExecutor.fetch``."""
 
+    # Arrange
     @app.queries
     async def fetch_plain(query: _FetchPlainQuery) -> _PlainResult:
         return _PlainResult(value=query.key)
 
     mock = QueryExecutorMock.create(query_annotations=app.query_annotations)
 
-    result = asyncio.run(mock.fetch(_FetchPlainQuery(key='real')))
+    # Act
+    result = await mock.fetch(_FetchPlainQuery(key='real'))
 
+    # Assert
     assert result == _PlainResult(value='real')
 
 
-def test_mock_reset_clears_query_stubs(app) -> None:
+@pytest.mark.anyio
+async def test_mock_reset_clears_query_stubs(app) -> None:
     """``reset_mock`` drops the stub, so the next fetch hits the real handler."""
 
+    # Arrange
     @app.queries
     async def fetch_plain(query: _FetchPlainQuery) -> _PlainResult:
         return _PlainResult(value=query.key)
 
     mock = QueryExecutorMock.create(query_annotations=app.query_annotations)
     mock.stub_query(_FetchPlainQuery, _PlainResult(value='stubbed'))
+
+    # Act
     mock.reset_mock()
 
-    result = asyncio.run(mock.fetch(_FetchPlainQuery(key='real')))
+    result = await mock.fetch(_FetchPlainQuery(key='real'))
 
+    # Assert
     assert result.value == 'real'
 
 
-def test_mock_stubbed_entity_query_honoured_through_resolve(app) -> None:
-    """A stubbed ``EntityQuery`` short-circuits its handler even when reached via a
-    ``Resolve(_FetchUsers)`` field on a rendered model."""
-    db_calls = 0
+class _TeamDTO(BaseModel):
+    id: int
+    owner: Annotated[_UserDTO | None, Resolve(_FetchUsers)]
+
+
+class _FetchTeams(Query[list[_TeamDTO]]):
+    pass
+
+
+@pytest.fixture()
+def teams_mock(app):
+    db_calls = []
 
     @app.queries
     async def fetch_users(query: _FetchUsers) -> dict[int, _UserDTO]:
-        nonlocal db_calls
-        db_calls += 1
+        db_calls.append(query.ids)
         return {i: _UserDTO(id=i, name=f'db:u{i}') for i in query.ids}
-
-    class _TeamDTO(BaseModel):
-        id: int
-        owner: Annotated[_UserDTO | None, Resolve(_FetchUsers)]
-
-    class _FetchTeams(Query[list[_TeamDTO]]):
-        pass
 
     @app.queries(_FetchTeams)
     async def fetch_teams() -> list[dict[str, int]]:
@@ -114,42 +126,97 @@ def test_mock_stubbed_entity_query_honoured_through_resolve(app) -> None:
         _FetchUsers,
         {10: _UserDTO(id=10, name='stub:u10'), 20: _UserDTO(id=20, name='stub:u20')},
     )
+    return mock, db_calls
 
-    results = asyncio.run(mock.fetch(_FetchTeams()))
 
+@pytest.mark.anyio
+async def test_mock_stubbed_entity_query_honoured_through_resolve(teams_mock) -> None:
+    # Arrange
+    mock, db_calls = teams_mock
+
+    # Act
+    results = await mock.fetch(_FetchTeams())
+
+    # Assert
     assert [row.owner.name for row in results] == ['stub:u10', 'stub:u20']
-    assert db_calls == 0
+    assert db_calls == []
 
+
+@pytest.mark.anyio
+async def test_replacing_entity_stub_invalidates_rendered_teams(teams_mock) -> None:
+    # Arrange
+    mock, db_calls = teams_mock
+    await mock.fetch(_FetchTeams())
+
+    # Act
     mock.stub_query(_FetchUsers, {10: _UserDTO(id=10, name='new')})
-    results = asyncio.run(mock.fetch(_FetchTeams()))
+    results = await mock.fetch(_FetchTeams())
+
+    # Assert
     assert results[0].owner.name == 'new'
     assert results[1].owner is None
-    assert db_calls == 0
+    assert db_calls == []
 
+
+@pytest.mark.anyio
+async def test_reset_restores_the_real_entity_handler_for_rendered_teams(teams_mock) -> None:
+    # Arrange
+    mock, db_calls = teams_mock
+    await mock.fetch(_FetchTeams())
+
+    # Act
     mock.reset_mock()
-    results = asyncio.run(mock.fetch(_FetchTeams()))
+    results = await mock.fetch(_FetchTeams())
+
+    # Assert
     assert [row.owner.name for row in results] == ['db:u10', 'db:u20']
-    assert db_calls == 1
+    assert db_calls == [{10, 20}]
 
 
-def test_strict_mock_never_falls_through_after_reset(app):
+@pytest.fixture(params=['standalone', 'registered'])
+def strict_mock(app, request):
     @app.queries
     async def fetch_plain(query: _FetchPlainQuery) -> _PlainResult:
         pytest.fail('A strict mock must never dispatch the real handler')
 
-    for mock in (QueryExecutorMock(strict=True), QueryExecutorMock.create(app.query_annotations, strict=True)):
-        query = _FetchPlainQuery(key='private')
-        with pytest.raises(UnstubbedQueryError, match='_FetchPlainQuery') as exc:
-            asyncio.run(mock.fetch(query))
-        assert query.key not in str(exc.value)
-        mock.stub_query(_FetchPlainQuery, _PlainResult('stub'))
-        assert asyncio.run(mock.fetch(query)) == _PlainResult('stub')
-        mock.reset_mock()
-        with pytest.raises(UnstubbedQueryError):
-            asyncio.run(mock.fetch(query))
+    if request.param == 'standalone':
+        return QueryExecutorMock(strict=True)
+    return QueryExecutorMock.create(app.query_annotations, strict=True)
 
 
-def test_reset_drops_entity_absences_and_cached_rows(app):
+@pytest.mark.anyio
+async def test_strict_mock_rejects_unstubbed_queries_without_exposing_inputs(strict_mock):
+    # Arrange
+    query = _FetchPlainQuery(key='private')
+
+    # Act
+    with pytest.raises(UnstubbedQueryError) as exc:
+        await strict_mock.fetch(query)
+
+    # Assert
+    exc.match('_FetchPlainQuery')
+    assert query.key not in str(exc.value)
+
+
+@pytest.mark.anyio
+async def test_strict_mock_never_falls_through_after_reset(strict_mock):
+    # Arrange
+    query = _FetchPlainQuery(key='private')
+    strict_mock.stub_query(_FetchPlainQuery, _PlainResult('stub'))
+    before_reset = await strict_mock.fetch(query)
+
+    # Act
+    strict_mock.reset_mock()
+    with pytest.raises(UnstubbedQueryError):
+        await strict_mock.fetch(query)
+
+    # Assert
+    assert before_reset == _PlainResult('stub')
+
+
+@pytest.mark.anyio
+async def test_reset_drops_entity_absences_and_cached_rows(app):
+    # Arrange
     rows = {10: _UserDTO(id=10)}
 
     @app.queries
@@ -158,8 +225,14 @@ def test_reset_drops_entity_absences_and_cached_rows(app):
 
     mock = QueryExecutorMock.create(app.query_annotations, strict=False)
     query = _FetchUsers(ids={10, 20})
-    assert set(asyncio.run(mock.fetch(query))) == {10}
+    before_reset = await mock.fetch(query)
     rows.clear()
     rows[20] = _UserDTO(id=20)
+
+    # Act
     mock.reset_mock()
-    assert set(asyncio.run(mock.fetch(query))) == {20}
+    after_reset = await mock.fetch(query)
+
+    # Assert
+    assert set(before_reset) == {10}
+    assert set(after_reset) == {20}
