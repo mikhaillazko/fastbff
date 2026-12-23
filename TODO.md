@@ -17,7 +17,7 @@ validation. No runtime service search or automatic failover.
 
 Each step gets its own commit with its tests and a decision record here.
 
-- [ ] P1 Explain compiled query graphs without running application code.
+- [x] P1 Explain compiled query graphs without running application code.
   Show roots, handlers, dependency parameters, relation sources, dynamic
   boundaries and reverse dependencies. Test cycles and stable snapshots.
 - [ ] P2 Check semantic IDs at compilation. Reject conflicting `NewType`
@@ -49,6 +49,18 @@ The local experiment compared three user IDs across all ordered pages
 of zero to three teams. Combining owner and reviewer lookups preserved
 the 820 outputs and saved a call on 480 pages. Use call counts for this
 regression. They do not predict production latency.
+
+#### P1 · Inspect the compiled graph
+
+Keep the immutable execution plan beside the async and sync providers.
+`explain` derives a read-only description from that snapshot. It lists
+direct parameter names without dependency values and retains recursive
+models as a finite set of links. Reverse lookup follows declared query
+edges only. Functions receiving an executor carry a dynamic warning.
+Registration order determines output even when roots are reordered.
+Verified empty, recursive, scoped and full snapshots, JSON export,
+resolver bindings and inspection before dispatch. All 196 tests passed
+on Python 3.12. Ruff and the consumer typing checks passed.
 
 ## Progress
 

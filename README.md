@@ -362,6 +362,25 @@ For standalone handlers with no injected dependencies, use
 uses the supplied mapping and performs no FastAPI dependency resolution.
 Exercise request dependencies through `TestClient` or an ASGI client.
 
+## Inspect a query plan
+
+`bff.explain(FetchTeams)` describes the same graph as
+`bff.executor_for(FetchTeams)`. It runs no handlers or dependency factories.
+Omit the roots to inspect the full registry.
+
+```python
+plan = bff.explain(FetchTeams)
+print(plan)
+assert plan.dependents_of(FetchUsers) == (FetchTeams,)
+metadata = plan.to_dict()  # JSON-compatible, with qualified type names
+```
+
+The immutable `QueryPlan` lists query handlers, directly injected parameter
+names and the model fields leading to relations. Recursive models appear
+once per query. A handler or resolver with a `QueryExecutor` can issue
+dynamic fetches. Include their targets as explicit roots. Reverse lookups
+follow only declared links.
+
 ## Execution events
 
 Pass a fast, synchronous callback to `FastBFF(on_event=...)` or

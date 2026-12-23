@@ -7,6 +7,7 @@ resolution, caching, overrides and teardown for each request.
 from collections.abc import Callable
 from collections.abc import Mapping
 from functools import cache
+from typing import TYPE_CHECKING
 from typing import Annotated
 from typing import Any
 from typing import get_origin
@@ -15,6 +16,8 @@ from weakref import WeakSet
 
 from fastbff.core.compiler import select_queries
 from fastbff.core.definitions import QueryAnnotation
+from fastbff.core.inspection import QueryPlan
+from fastbff.core.inspection import describe_plan
 from fastbff.core.query import Query
 from fastbff.core.reflection import callable_hints
 from fastbff.core.registry import QueryDecorator
@@ -24,6 +27,9 @@ from fastbff.events import check_observer
 from fastbff.exceptions import QueryNotRegisteredError
 from fastbff.execution.executor import QueryExecutor
 from fastbff.execution.executor import SyncQueryExecutor
+
+if TYPE_CHECKING:
+    from fastbff.integrations.fastapi import Providers
 
 
 class FastBFF:
@@ -58,9 +64,7 @@ class FastBFF:
         self._mounted_apps: WeakSet[Any] = WeakSet()
         self._provide_query_executor: Callable | None = None
         self._finalized_for: int | None = None
-        self._scoped: dict[
-            frozenset[type[Query]], tuple[Callable[..., QueryExecutor], Callable[..., SyncQueryExecutor]]
-        ] = {}
+        self._scoped: dict[frozenset[type[Query]], Providers] = {}
 
     @property
     def dependency_overrides(self) -> dict[Callable, Callable]:
@@ -126,22 +130,28 @@ class FastBFF:
         """
         self._router.include_router(router)
 
-    def _providers_for(
-        self,
-        roots: frozenset[type[Query]],
-    ) -> tuple[Callable[..., QueryExecutor], Callable[..., SyncQueryExecutor]]:
-        from .integrations.fastapi import build_provide_query_executor
-        from .integrations.fastapi import build_sync_provider
+    def _providers_for(self, roots: frozenset[type[Query]]) -> 'Providers':
+        from .integrations.fastapi import build_providers
 
         # Registrations are append-only. A successfully compiled closure
         # cannot change when unrelated handlers are added later.
         if roots not in self._scoped:
             selected = select_queries(self.query_annotations, roots)
-            provider = build_provide_query_executor(
+            self._scoped[roots] = build_providers(
                 selected, hints_for=self._dependency_hints, parallel=self._parallel, on_event=self._on_event
             )
-            self._scoped[roots] = provider, build_sync_provider(provider)
         return self._scoped[roots]
+
+    def explain(self, *queries: type[Query]) -> QueryPlan:
+        """Inspect the provider's compiled graph without invoking its dependencies.
+
+        Omit the roots to inspect the full registry. Calls made inside a
+        handler or resolver with a QueryExecutor remain dynamic.
+        """
+        roots = frozenset(queries or self.query_annotations)
+        if not roots:
+            return QueryPlan((), (), self._parallel)
+        return describe_plan(self._providers_for(roots).plan, roots)
 
     def executor_for(self, *queries: type[Query]) -> Callable[..., QueryExecutor]:
         """Return a stable dependency for these queries and their Resolve targets.
@@ -150,11 +160,11 @@ class FastBFF:
         Include any query fetched dynamically by a handler or resolver as
         another argument. Declare all handlers in the graph before calling.
         """
-        return self._providers_for(frozenset(queries))[0]
+        return self._providers_for(frozenset(queries)).provide
 
     def sync_executor_for(self, *queries: type[Query]) -> Callable[..., SyncQueryExecutor]:
         """Return the sync facade over the same scoped request executor."""
-        return self._providers_for(frozenset(queries))[1]
+        return self._providers_for(frozenset(queries)).provide_sync
 
     def finalize(self) -> Callable:
         """Synthesize ``provide_query_executor`` from the current registrations.

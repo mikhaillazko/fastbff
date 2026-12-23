@@ -37,6 +37,7 @@ Exceptions
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _version
 
+from fastbff.core.inspection import QueryPlan
 from fastbff.core.query import EntityQuery
 from fastbff.core.query import Query
 from fastbff.core.registry import QueryRouter
@@ -77,6 +78,7 @@ __all__ = [
     'SyncQueryExecutor',
     # Composition
     'Resolve',
+    'QueryPlan',
     # Observability
     'ExecutionEvent',
     'QueryEvent',

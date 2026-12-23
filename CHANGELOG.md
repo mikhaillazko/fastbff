@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `FastBFF.explain()` exposes immutable query plans with JSON export and
+  reverse dependency lookup.
 - `executor_for` and `sync_executor_for` expose a route's query graph to
   FastAPI and OpenAPI. Add any dynamically fetched queries as explicit
   roots. Existing `mount` and class-based injection still load the full graph.

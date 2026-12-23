@@ -15,6 +15,7 @@ from fastbff import FastBFF
 from fastbff import Query
 from fastbff import QueryExecutor
 from fastbff import QueryExecutorMock
+from fastbff import QueryPlan
 from fastbff import QueryRouter
 from fastbff import Resolve
 from fastbff import SyncQueryExecutor
@@ -56,6 +57,7 @@ def teams() -> list[TeamRow]:
 
 app = FastBFF()
 app.include_router(router)
+assert_type(app.explain(Teams), QueryPlan)
 
 
 async def check_fetch(ex: QueryExecutor, mock: QueryExecutorMock) -> None:
