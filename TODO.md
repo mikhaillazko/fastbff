@@ -20,7 +20,7 @@ Each step gets its own commit with its tests and a decision record here.
 - [x] P1 Explain compiled query graphs without running application code.
   Show roots, handlers, dependency parameters, relation sources, dynamic
   boundaries and reverse dependencies. Test cycles and stable snapshots.
-- [ ] P2 Check semantic IDs at compilation. Reject conflicting `NewType`
+- [x] P2 Check semantic IDs at compilation. Reject conflicting `NewType`
   keys in typed rows, including aliases and nested collections. Keep
   ordinary mappings and existing key normalization working.
 - [ ] P3 Batch compatible sibling relations. Preserve order, duplicates,
@@ -61,6 +61,16 @@ Registration order determines output even when roots are reordered.
 Verified empty, recursive, scoped and full snapshots, JSON export,
 resolver bindings and inspection before dispatch. All 196 tests passed
 on Python 3.12. Ruff and the consumer typing checks passed.
+
+#### P2 · Semantic ID validation
+
+Compare distinct `NewType` key declarations before publishing a provider.
+Use each pair of source row and output model once, so recursion terminates
+and two different rows feeding one DTO both get checked. Keep plain and
+untyped inputs on the existing validation path. This catches wiring errors
+in annotations. Incorrectly labeled runtime values can still pass. The six new checks passed
+on the minimum framework versions and Python 3.14. All 202 tests and
+static checks passed on the locked Python 3.12 environment.
 
 ## Progress
 

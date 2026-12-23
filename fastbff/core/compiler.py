@@ -15,6 +15,7 @@ from fastbff.exceptions import QueryRegistrationError
 from fastbff.exceptions import ResolveRegistrationError
 
 from .bindings import HandlerBindings
+from .semantics import validate_keys
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +109,7 @@ def compile_plan(
                     resolvers[marker.resolver] = None
                 elif marker.query_type is not None:
                     _check_entity(marker.query_type, queries)
+            validate_keys(render, entry.return_type, queries)
     for resolver in resolvers:
         prepare(resolver, resolver=True)
     return ExecutionPlan(queries, MappingProxyType(bindings), parallel, on_event)

@@ -139,6 +139,17 @@ and models without relations. Normal Pydantic coercion and instance
 revalidation rules apply. Validation failures retain field paths and
 allow a later retry.
 
+### Semantic ID checks
+
+Use the same `typing.NewType` declaration on a raw `TypedDict` column and
+its `EntityQuery` key. For example, `UserId = NewType("UserId", int)`
+distinguishes an owner ID from a `TeamId`, even when both use integers.
+If both declarations are semantic IDs and disagree, provider compilation
+raises `ResolveRegistrationError` with the field, column and loader.
+FastBFF follows string validation aliases and nested typed rows. Plain
+integers and untyped mappings keep the regular key normalization rules.
+The check compares annotations. It cannot detect mislabeled integer values.
+
 ### How relations work
 
 A provider compiles an immutable plan for its selected queries. It follows
