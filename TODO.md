@@ -15,36 +15,33 @@ from Orbital. Keep the public interface in Python. FastAPI must know the
 selected dependencies before route registration, and Pydantic still owns
 validation. No runtime service search or automatic failover.
 
-Each step gets its own commit with its tests and a decision record here.
+P0 `13cea0f` recorded the initial seven steps. The combined review
+identified P8–P10. Each action has a separate commit and regression tests.
+The [verification results](#projection-verification) cover all ten changes.
 
-- [x] P1 Explain compiled query graphs without running application code.
+- [x] P1 `e492526` Explain compiled query graphs without running application code.
   Show roots, handlers, dependency parameters, relation sources, dynamic
   boundaries and reverse dependencies. Test cycles and stable snapshots.
-- [x] P2 Check semantic IDs at compilation. Reject conflicting `NewType`
+- [x] P2 `0b55a16` Check semantic IDs at compilation. Reject conflicting `NewType`
   keys in typed rows, including aliases and nested collections. Keep
   ordinary mappings and existing key normalization working.
-- [x] P3 Batch compatible sibling relations. Preserve order, duplicates,
+- [x] P3 `5ac9fe4` Batch compatible sibling relations. Preserve order, duplicates,
   missing values, error context, cancellation and individual field events.
   Keep custom resolvers and distinct request contexts independent.
-- [x] P4 Compile reusable Pydantic projections over one source query.
+- [x] P4 `f61cc97` Compile reusable Pydantic projections over one source query.
   Verify independent FastAPI signatures for summary and detail views,
   typed sync and async execution, overrides, validation and cache isolation.
-- [x] P5 Infer one-hop relations from semantic keys and the view's allowed
+- [x] P5 `fd7a4ad` Infer one-hop relations from semantic keys and the view's allowed
   loaders. Require exactly one match. Keep explicit `Resolve` available
   for ambiguous roles, extra inputs and application-specific behavior.
-- [x] P6 Correlate actual query, cache and field work in a request profile.
+- [x] P6 `b6b3875` Correlate actual query, cache and field work in a request profile.
   Test shared batches, concurrent requests, errors and payload privacy.
-- [x] P7 Let capable sources do less work. Exercise column selection and
+- [x] P7 `5469c34` Let capable sources do less work. Exercise column selection and
   filtering, ordering and pagination with SQLAlchemy and SQLite. Protect
   relation keys and reject unsafe operations on derived fields.
-- [x] P8 Preserve per-field minimum lengths when planning sibling batches.
-- [x] P9 Prevent conflicting writes to one raw column during relation loading.
-- [x] P10 Enforce the compiled source and result type for projection stubs.
-
-Run focused regressions and the full locked suite as each step lands.
-Finish with lint, formatting, consumer typing, compatibility checks on
-Python 3.12–3.14 and the minimum and current framework stacks, coverage,
-and isolated distribution checks. Keep release and publication separate.
+- [x] P8 `f938fe0` Preserve per-field minimum lengths when planning sibling batches.
+- [x] P9 `474756f` Prevent conflicting writes to one raw column during relation loading.
+- [x] P10 `8560f18` Enforce the compiled source and result type for projection stubs.
 
 ### Projection decisions and evidence
 
@@ -198,6 +195,34 @@ Both ty environments rejected the four negative examples for an invalid
 source, wrong query, wrong fetch result and wrong stub shape. Valid list
 and optional stubs type-check. All 264 tests passed on Python 3.12 and
 the 13 focused tests passed on the minimum stack.
+
+### Projection verification
+
+The final implementation at `8560f18` passed the following local checks
+on 2026-12-23. Coverage includes branches.
+
+| FastAPI | Python | Pydantic | SQLAlchemy | Passed | Feature skips | Coverage |
+| --- | --- | --- | --- | ---: | ---: | ---: |
+| 0.168.4, locked | 3.12.13 | 2.13.1 | 2.0.49 | 264 | 0 | 95.18% |
+| 0.168.4, locked | 3.13.11 | 2.13.1 | 2.0.49 | 264 | 0 | 95.18% |
+| 0.168.4, locked | 3.14.10 | 2.13.1 | 2.0.49 | 264 | 0 | 95.05% |
+| 0.168.4, current dependencies | 3.12.13 and 3.14.10 | 2.14.4 | 2.1.10 | 264 each | 0 | — |
+| 0.141.1, review stack | 3.12.13 | 2.13.4 | 2.0.52 | 258 | 6 | — |
+| 0.139.0, original lock plus Hypothesis | 3.12.13 | 2.13.1 | 2.0.49 | 258 | 6 | — |
+| 0.100.0, minimum | 3.12.13 | 2.0.2 | 2.1.10 | 257 | 7 | — |
+
+The older FastAPI versions lack lifespan dependencies and dependency
+concurrency limits. FastAPI 0.100.0 also lacks yield scopes. These account
+for every skip. Older environments emitted third-party deprecation warnings.
+
+- Ruff lint and formatting, pre-commit, lock consistency and both consumer
+  typing checks passed. Both ty versions accepted all 11 README code blocks.
+- The frozen dependency export passed the same pip-audit check as CI.
+  This branch leaves the project dependencies and lock unchanged.
+- Installed the wheel without SQLAlchemy on Python 3.14 and ran the README
+  routes and profile test. Installed the source archive with SQLAlchemy
+  on Python 3.12 and ran 20 tests outside the checkout. Both distributions
+  contain `py.typed` and exclude the test modules.
 
 ## Progress
 
@@ -602,7 +627,7 @@ vulnerabilities locally, with no ignored advisories. After syncing the
 new lock, all 194 tests passed on each of Python 3.12, 3.13 and 3.14.
 Ruff, formatting and the package and consumer type checks also passed.
 
-## Latest local verification · 2026-12-23
+## Architecture review verification · 2026-12-23
 
 | FastAPI | Python | Pydantic | Passed | Feature skips | Coverage |
 | --- | --- | --- | ---: | ---: | ---: |
