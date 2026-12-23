@@ -58,6 +58,7 @@ from fastbff.execution.executor import SyncQueryExecutor
 
 from .app import FastBFF
 from .composition.plan import Resolve
+from .projection import Projection
 from .testing import QueryExecutorMock
 
 try:
@@ -78,6 +79,7 @@ __all__ = [
     'SyncQueryExecutor',
     # Composition
     'Resolve',
+    'Projection',
     'QueryPlan',
     # Observability
     'ExecutionEvent',

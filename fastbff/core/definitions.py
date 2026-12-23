@@ -20,6 +20,7 @@ from pydantic import TypeAdapter
 
 from fastbff.composition.plan import RenderPlan
 from fastbff.composition.plan import classify_render
+from fastbff.composition.projection import View
 from fastbff.core.reflection import callable_hints
 from fastbff.exceptions import QueryRegistrationError
 
@@ -167,6 +168,7 @@ class QueryAnnotation:
     return_type: Any
     output_type: Any
     entity: EntityDefinition | None
+    view: View | None = None
 
     @classmethod
     def from_handler(cls, original_func: Callable, explicit_query_type: type[Query] | None = None) -> 'QueryAnnotation':
@@ -262,7 +264,7 @@ class QueryAnnotation:
     @cached_property
     def render_target(self) -> RenderPlan | None:
         """Forward references may only be available at finalization."""
-        return classify_render(self.output_type)
+        return self.view.render if self.view is not None else classify_render(self.output_type)
 
     def __repr__(self) -> str:
         func_name = getattr(self.original_func, '__name__', str(self.original_func))

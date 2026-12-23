@@ -50,6 +50,8 @@ class PlanQuery:
     handler: PlanCall
     fields: tuple[PlanField, ...]
     max_batch_size: int | None = None
+    view: type | None = None
+    columns: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,7 +97,8 @@ class QueryPlan:
         mode = 'parallel' if self.parallel else 'sequential'
         lines = [f'Roots ({mode}) ' + ', '.join(q.__name__ for q in self.roots)]
         for query in self.queries:
-            lines.append(f'{query.query_type.__name__} -> {query.handler}')
+            view = f' -> {query.view.__name__} ({", ".join(query.columns)})' if query.view else ''
+            lines.append(f'{query.query_type.__name__} -> {query.handler}{view}')
             lines.extend(f'  {edge}' for edge in query.fields)
         return '\n'.join(lines)
 
@@ -133,5 +136,15 @@ def describe_plan(plan: ExecutionPlan, roots: frozenset[type]) -> QueryPlan:
                             )
                         )
         limit = entry.entity.max_batch_size if entry.entity else None
-        queries.append(PlanQuery(query_type, call(entry.original_func), tuple(fields), limit))
+        view = entry.view
+        queries.append(
+            PlanQuery(
+                query_type,
+                call(entry.original_func),
+                tuple(fields),
+                limit,
+                view.model if view else None,
+                view.columns if view else (),
+            )
+        )
     return QueryPlan(tuple(t for t in plan.queries if t in roots), tuple(queries), plan.parallel)

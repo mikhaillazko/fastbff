@@ -189,6 +189,55 @@ class FilteredTeam(BaseModel):
 The call inside `even_owners` is dynamic. Include `FetchUsers` explicitly
 in the route's provider along with the page query that uses `FilteredTeam`.
 
+## Project one handler into different responses
+
+Use `bff.project(Source, into=View)` during route setup. A handler that
+returns a mapping, a list of mappings or either optional shape can serve
+multiple Pydantic models. For example, add these routes to the quickstart.
+
+```python
+class TeamSummary(BaseModel):
+    id: int
+
+
+summary = bff.project(FetchTeams, into=TeamSummary)
+detail = bff.project(FetchTeams, into=Team)
+
+
+@api.get('/team-summaries')
+async def summaries(
+    ex: Annotated[QueryExecutor, Depends(summary.provider)],
+) -> list[TeamSummary]:
+    return await summary.fetch(ex, FetchTeams())
+
+
+@api.get('/team-details')
+def details(
+    ex: Annotated[SyncQueryExecutor, Depends(detail.sync_provider)],
+) -> list[Team]:
+    return detail.fetch_sync(ex, FetchTeams())
+```
+
+The summary selects `id` and skips the user loader and its dependencies.
+The detail view batches owners. `detail.explain()` shows both the selected
+columns and the dependencies. Add `include=(OtherQuery,)` to `project`
+for a fetch made dynamically by the handler or a custom resolver.
+
+Each projection invokes the original handler with the original query
+parameters. It selects the view's top-level columns from the raw rows,
+resolves relations and validates the **selected view** directly. Validators
+and relations belonging only to the original response model do not run.
+Keep authorization shared by all views in the source handler or its
+dependencies. Use a string validation alias for a different source column.
+Use raw mapping handlers for projection. Already constructed models and
+entity queries are unsupported as projection sources.
+
+Pass the matching executor to `view.fetch` or `view.fetch_sync`. Ordinary
+`executor.fetch` keeps the source query's original result type on regular
+providers. Each view has its own request cache. Registering the same view
+again reuses its provider. Use `mock.stub_projection(summary, results)` to
+stub a single view independently of `mock.stub_query`.
+
 ## FastAPI integration
 
 ### Route-specific providers

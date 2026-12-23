@@ -14,6 +14,8 @@ from typing import get_origin
 from typing import overload
 from weakref import WeakSet
 
+from pydantic import BaseModel
+
 from fastbff.core.compiler import select_queries
 from fastbff.core.definitions import QueryAnnotation
 from fastbff.core.inspection import QueryPlan
@@ -27,9 +29,13 @@ from fastbff.events import check_observer
 from fastbff.exceptions import QueryNotRegisteredError
 from fastbff.execution.executor import QueryExecutor
 from fastbff.execution.executor import SyncQueryExecutor
+from fastbff.projection import Projection
+from fastbff.projection import project_entry
 
 if TYPE_CHECKING:
     from fastbff.integrations.fastapi import Providers
+
+type Row = Mapping[str, Any] | BaseModel
 
 
 class FastBFF:
@@ -65,6 +71,7 @@ class FastBFF:
         self._provide_query_executor: Callable | None = None
         self._finalized_for: int | None = None
         self._scoped: dict[frozenset[type[Query]], Providers] = {}
+        self._projections: dict[tuple, Projection[Any, Any]] = {}
 
     @property
     def dependency_overrides(self) -> dict[Callable, Callable]:
@@ -148,10 +155,48 @@ class FastBFF:
         Omit the roots to inspect the full registry. Calls made inside a
         handler or resolver with a QueryExecutor remain dynamic.
         """
-        roots = frozenset(queries or self.query_annotations)
+        roots = frozenset(queries or (entry.query_type for entry in self.query_annotations.values()))
         if not roots:
             return QueryPlan((), (), self._parallel)
         return describe_plan(self._providers_for(roots).plan, roots)
+
+    @overload
+    def project[Q: Query[list[Any]], V: BaseModel](
+        self, source: type[Q], *, into: type[V], include: tuple[type[Query], ...] = ()
+    ) -> Projection[Q, list[V]]: ...
+
+    @overload
+    def project[Q: Query[list[Any] | None], V: BaseModel](
+        self, source: type[Q], *, into: type[V], include: tuple[type[Query], ...] = ()
+    ) -> Projection[Q, list[V] | None]: ...
+
+    @overload
+    def project[Q: Query[Row], V: BaseModel](
+        self, source: type[Q], *, into: type[V], include: tuple[type[Query], ...] = ()
+    ) -> Projection[Q, V]: ...
+
+    @overload
+    def project[Q: Query[Row | None], V: BaseModel](
+        self, source: type[Q], *, into: type[V], include: tuple[type[Query], ...] = ()
+    ) -> Projection[Q, V | None]: ...
+
+    def project(
+        self, source: type[Query], *, into: type[BaseModel], include: tuple[type[Query], ...] = ()
+    ) -> Projection[Any, Any]:
+        """Compile a route-specific output over raw rows. Include dynamic fetch roots explicitly."""
+        from .integrations.fastapi import build_providers
+
+        roots = frozenset((source, *include))
+        key = source, into, roots
+        if key not in self._projections:
+            entry = project_entry(self.get_annotation_by_query_type(source), into)
+            assert entry.view is not None
+            selected = select_queries({**self.query_annotations, source: entry}, roots)
+            providers = build_providers(
+                selected, hints_for=self._dependency_hints, parallel=self._parallel, on_event=self._on_event
+            )
+            self._projections[key] = Projection(source, entry.view, providers, roots)
+        return self._projections[key]
 
     def executor_for(self, *queries: type[Query]) -> Callable[..., QueryExecutor]:
         """Return a stable dependency for these queries and their Resolve targets.

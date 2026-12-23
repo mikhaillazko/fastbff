@@ -3,11 +3,11 @@ from collections.abc import Mapping
 from itertools import batched
 from typing import Any
 from typing import Self
-from typing import cast
 
 import anyio.from_thread
 
 from fastbff.composition.plan import Resolve
+from fastbff.composition.projection import View
 from fastbff.composition.renderer import apply_render
 from fastbff.core.bindings import HandlerBindings
 from fastbff.core.definitions import QueryAnnotation
@@ -101,9 +101,12 @@ class QueryExecutor:
         return out
 
     async def fetch[T](self, query_obj: Query[T]) -> T:
+        return await self._execute(query_obj, None)
+
+    async def _execute(self, query_obj: Query, view: View | None) -> Any:
         try:
             if self.on_event is None:
-                return await self._dispatch(query_obj)
+                return await self._dispatch(query_obj, view)
             lookup = CacheLookup()
 
             def completed(elapsed: float, error: type[BaseException] | None) -> QueryEvent:
@@ -112,20 +115,23 @@ class QueryExecutor:
                 )
 
             with observe(self.on_event, completed):
-                return await self._dispatch(query_obj, lookup)
+                return await self._dispatch(query_obj, view, lookup)
         except Exception as exc:
             add_context(exc, f'While fetching {type(query_obj).__name__}.')
             raise
 
-    async def _dispatch[T](self, query_obj: Query[T], lookup: CacheLookup | None = None) -> T:
-        query_type = type(query_obj)
-        annotation = self._query_annotations.get(query_type)
+    async def _dispatch(self, query_obj: Query, view: View | None, lookup: CacheLookup | None = None) -> Any:
+        annotation = self._query_annotations.get(type(query_obj))
         if annotation is None:
             raise QueryNotRegisteredError(
-                f'No @queries registered for query object {query_type} in this executor. '
+                f'No @queries registered for query object {type(query_obj)} in this executor. '
                 'For a scoped provider, include dynamically fetched queries in executor_for().',
             )
-
+        if annotation.view is not view:
+            raise QueryNotRegisteredError(
+                f'{type(query_obj).__name__} requires the matching projection and provider. '
+                'Use view.fetch(executor, query) with Depends(view.provider).'
+            )
         handler = annotation.original_func
         extra_kwargs = self.deps_for(handler)
         query_param_name = annotation.query_param_name
@@ -133,6 +139,8 @@ class QueryExecutor:
 
         async def validated_call(kwargs: dict[str, Any]) -> Any:
             result = await invoke(handler, **kwargs, **extra_kwargs)
+            if view is not None:
+                result = view.select(result)
             if annotation.render_target is not None:
                 result = await apply_render(result, annotation.render_target, self)
             return annotation.output_adapter.validate_python(result)
@@ -162,8 +170,7 @@ class QueryExecutor:
                     combined.update((key, loaded[key]) for key in chunk if key in loaded)
                 return combined
 
-            result = await self._cache.get_or_fetch_entities(bucket_key, ids, entity_fetcher, lookup=lookup)
-            return cast(T, result)
+            return await self._cache.get_or_fetch_entities(bucket_key, ids, entity_fetcher, lookup=lookup)
 
         cache_key = self._cache.query_key(query_obj)
         return await self._cache.get_or_call(cache_key, lambda: validated_call(query_kwargs), lookup=lookup)
@@ -239,3 +246,8 @@ class SyncQueryExecutor:
                 'or build one with SyncQueryExecutor.create(executor).',
             )
         return anyio.from_thread.run(self._inner.fetch, query_obj)
+
+    def _execute(self, query_obj: Query, view: View) -> Any:
+        if self._inner is None:
+            raise RuntimeError('SyncQueryExecutor is not bound to a QueryExecutor.')
+        return anyio.from_thread.run(self._inner._execute, query_obj, view)

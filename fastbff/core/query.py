@@ -2,6 +2,7 @@ from collections.abc import Iterable
 from typing import Any
 from typing import ClassVar
 from typing import Generic
+from typing import TypeVar
 from typing import get_args
 from typing import get_origin
 
@@ -30,7 +31,12 @@ def _specialize_output(parameters: tuple[Any, ...], output: Any, args: tuple[Any
     return get_args(bound.model_fields['value'].annotation)[0]
 
 
-class Query[T](BaseModel):
+# T describes only the result. Without explicit variance it is a phantom
+# parameter and type checkers may accept any output shape for any query.
+_Result = TypeVar('_Result', covariant=True)
+
+
+class Query(BaseModel, Generic[_Result]):  # noqa: UP046 - PEP 695 cannot declare explicit covariance.
     """Typed query object. ``T`` is the validated result of executor.fetch.
 
     Capture the output type when the generic is specialized. Concrete

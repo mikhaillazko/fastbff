@@ -10,12 +10,15 @@ def test_readme_quickstart(tmp_path):
     readme = Path(__file__).parents[1] / 'README.md'
     section = readme.read_text().split('## Quickstart\n', 1)[1]
     code = section.split('```python\n', 1)[1].split('\n```', 1)[0]
+    projection = section.split('## Project one handler into different responses\n', 1)[1]
+    routes = projection.split('```python\n', 1)[1].split('\n```', 1)[0]
     example = tmp_path / 'example.py'
-    example.write_text(code)
+    example.write_text(code + '\n\n' + routes)
     api = runpy.run_path(str(example))['api']
 
     with TestClient(api) as client:
-        for path in ('/teams', '/teams-sync'):
+        assert client.get('/team-summaries').json() == [{'id': 1}, {'id': 2}, {'id': 3}]
+        for path in ('/teams', '/teams-sync', '/team-details'):
             response = client.get(path)
             assert response.status_code == 200
             assert response.json() == [

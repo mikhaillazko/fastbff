@@ -26,7 +26,7 @@ Each step gets its own commit with its tests and a decision record here.
 - [x] P3 Batch compatible sibling relations. Preserve order, duplicates,
   missing values, error context, cancellation and individual field events.
   Keep custom resolvers and distinct request contexts independent.
-- [ ] P4 Compile reusable Pydantic projections over one source query.
+- [x] P4 Compile reusable Pydantic projections over one source query.
   Verify independent FastAPI signatures for summary and detail views,
   typed sync and async execution, overrides, validation and cache isolation.
 - [ ] P5 Infer one-hop relations from semantic keys and the view's allowed
@@ -86,6 +86,22 @@ result once all chunks validate. Ignore rows belonging to other chunks.
 Tests cover cancellation, failure, retry, the three opt-out cases and the
 820-page experiment. All 215 tests passed on Python 3.12. Entity and
 batching tests also passed on the minimum stack and Python 3.14.
+
+#### P4 · Typed response views
+
+`project(source, into=View)` compiles a separate provider snapshot over
+the registered raw row handler. Keep its input object, handler injection
+and cache identity. Only the selected view's top-level columns, relations
+and validation run. This permits an existing mapping handler to serve a
+smaller DTO. Put shared access checks in the handler or its dependencies.
+Use a matching view and executor. Keep ordinary fetches and mock stubs
+separate. Explicitly declare the query result type covariant because
+automatic variance accepted a page overload for an optional single row.
+
+Tests cover scalar rows, optional results, pages, cache isolation, retry,
+strict mocks, custom resolvers, request headers and FastAPI overrides.
+The locked suite passed all 222 tests. The documented routes and projection
+tests passed on Python 3.14. Both consumer typing checks passed.
 
 ## Progress
 

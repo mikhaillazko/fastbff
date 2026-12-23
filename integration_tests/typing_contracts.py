@@ -12,6 +12,7 @@ from sqlalchemy import select
 
 from fastbff import EntityQuery
 from fastbff import FastBFF
+from fastbff import Projection
 from fastbff import Query
 from fastbff import QueryExecutor
 from fastbff import QueryExecutorMock
@@ -42,6 +43,26 @@ class Teams(Query[list[Team]]):
     pass
 
 
+class Rows(Query[list[TeamRow]]):
+    pass
+
+
+class First(Query[TeamRow | None]):
+    pass
+
+
+class Single(Query[TeamRow]):
+    pass
+
+
+class MaybeRows(Query[list[TeamRow] | None]):
+    pass
+
+
+class Summary(BaseModel):
+    owner: int
+
+
 router = QueryRouter()
 
 
@@ -69,10 +90,18 @@ async def check_fetch(ex: QueryExecutor, mock: QueryExecutorMock) -> None:
     assert_type(await mock.fetch(Teams()), list[Team])
     assert_type(QueryExecutorMock.create(app.query_annotations, strict=True), QueryExecutorMock)
     assert_type(app.executor_for(Teams)(), QueryExecutor)
+    detail = app.project(Teams, into=Summary)
+    assert_type(detail, Projection[Teams, list[Summary]])
+    assert_type(await detail.fetch(ex, Teams()), list[Summary])
+    assert_type(await app.project(Rows, into=Summary).fetch(ex, Rows()), list[Summary])
+    assert_type(await app.project(First, into=Team).fetch(ex, First()), Team | None)
+    assert_type(await app.project(Single, into=Team).fetch(ex, Single()), Team)
+    assert_type(await app.project(MaybeRows, into=Team).fetch(ex, MaybeRows()), list[Team] | None)
 
 
 def check_sync_fetch(sync: SyncQueryExecutor) -> None:
     assert_type(sync.fetch(Teams()), list[Team])
+    assert_type(app.project(Rows, into=Team).fetch_sync(sync, Rows()), list[Team])
 
 
 def check_projections(converter: SqlalchemyConverter, statement: Select[Any]) -> None:
