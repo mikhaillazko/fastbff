@@ -13,13 +13,17 @@ import pytest
 from pydantic import BaseModel
 from pydantic import ValidationError
 from sqlalchemy import create_engine
+from sqlalchemy import literal
 from sqlalchemy import select
 from sqlalchemy.orm import DeclarativeBase
 from sqlalchemy.orm import Mapped
 from sqlalchemy.orm import Session
 from sqlalchemy.orm import mapped_column
 
+from fastbff import SourceSelection
+from fastbff import SourceSelectionError
 from fastbff.sqlalchemy import SqlalchemyConverter
+from fastbff.sqlalchemy import select_page
 
 
 class _Base(DeclarativeBase):
@@ -90,3 +94,52 @@ def test_legacy_output_types_still_return_dictionaries(converter: SqlalchemyConv
         assert converter.execute_one(statement, return_type=_ItemDTO) == {'id': 1, 'label': 'a'}
     with pytest.raises(TypeError, match='only row_type'):
         converter.execute_one(statement, _ItemDTO, row_type=_ItemDTO)
+
+
+def test_page_equality_uses_bound_values_and_preserves_a_scoped_subquery(converter):
+    source = select(_ItemRow.id, _ItemRow.label, literal(None).label('optional')).where(_ItemRow.id != 1).subquery()
+    selection = SourceSelection(('id',))
+    columns = ('id', 'label', 'optional')
+    statement = select_page(source, selection, columns=columns, filters={'optional': None})
+    assert converter.execute_all(statement) == [{'id': 2}]
+    text = "a' OR 1 = 1"
+    statement = select_page(source, selection, columns=columns, filters={'label': text})
+    assert text not in str(statement) and text in statement.compile().params.values()
+    assert converter.execute_all(statement) == []
+    empty = select_page(source, selection, columns=columns, order_by=('id',), limit=0)
+    assert converter.execute_all(empty) == []
+
+
+@pytest.mark.parametrize(
+    ('options', 'error'),
+    [
+        ({'filters': {'label': 'a'}}, 'local source column'),
+        ({'order_by': ('-label',), 'limit': 1}, 'local source column'),
+        ({'order_by': ('label.name',), 'limit': 1}, 'local source column'),
+        ({'order_by': ('id DESC',)}, 'local source column'),
+        ({'filters': {'unknown': 1}}, 'local source column'),
+        ({'columns': ('id',)}, "Required source column 'label'"),
+        ({'columns': ('id', 'absent')}, 'Unknown source column'),
+        ({'columns': ('id', 'id')}, 'unique'),
+        ({'columns': ()}, 'nonempty'),
+        ({'order_by': 'id'}, 'tuple'),
+        ({'limit': 1}, 'order_by'),
+        ({'offset': 1}, 'order_by'),
+        ({'offset': -1}, 'nonnegative'),
+        ({'limit': -1}, 'nonnegative'),
+        ({'limit': True}, 'nonnegative'),
+    ],
+)
+def test_page_rejects_invalid_or_post_resolution_operations_before_sql(options, error):
+    # A raw key can have the same name as a resolved field. Its order may
+    # differ from the final values, so ordering by that name is ambiguous.
+    selection = SourceSelection(('id', 'label'), frozenset({'label'}))
+    with pytest.raises(SourceSelectionError, match=error):
+        select_page(_ItemRow.__table__, selection, **({'columns': ('id', 'label')} | options))
+
+
+def test_page_needs_an_explicit_from_clause_and_at_least_one_column():
+    with pytest.raises(SourceSelectionError, match='subquery'):
+        select_page(select(_ItemRow.id), SourceSelection(), columns=('id',))
+    with pytest.raises(SourceSelectionError, match='at least one'):
+        select_page(_ItemRow.__table__, SourceSelection(()), columns=('id',))

@@ -46,6 +46,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `profile()` links fields to actual fetches and counts query handler
   calls, including shared batches, cache hits and split requests.
 - SQLAlchemy `row_type=` validates projected rows and infers their type.
+- Handlers can request `SourceSelection` for the active view. The optional
+  SQLAlchemy `select_page` helper selects the required columns and applies
+  local filters, ordering and pagination before relation loading.
 
 ### Fixed
 

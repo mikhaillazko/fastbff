@@ -6,5 +6,6 @@ owns the final DTO validation and relation loading.
 """
 
 from fastbff.integrations.sqlalchemy import SqlalchemyConverter
+from fastbff.integrations.sqlalchemy import select_page
 
-__all__ = ['SqlalchemyConverter']
+__all__ = ['SqlalchemyConverter', 'select_page']

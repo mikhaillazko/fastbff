@@ -88,8 +88,13 @@ def project_entry(
         key = info.validation_alias if info.validation_alias is not None else name
         if not isinstance(key, str):
             raise QueryRegistrationError(f'{into.__name__}.{name} requires a string validation alias.')
-        if columns and key not in columns and info.is_required():
-            raise QueryRegistrationError(f'{into.__name__}.{name} requires missing column {key!r} in {row.__name__}.')
+        if columns and key not in columns:
+            if info.is_required():
+                raise QueryRegistrationError(
+                    f'{into.__name__}.{name} requires missing column {key!r} in {row.__name__}.'
+                )
+            # A DTO default does not require the database to have that column.
+            continue
         selected.append(key)
     view = View(into, tuple(dict.fromkeys(selected)), many, render)
     return replace(entry, output_type=output, view=view)

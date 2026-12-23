@@ -53,6 +53,7 @@ from fastbff.exceptions import QueryRegistrationError
 from fastbff.exceptions import RegistrationError
 from fastbff.exceptions import ResolveError
 from fastbff.exceptions import ResolveRegistrationError
+from fastbff.exceptions import SourceSelectionError
 from fastbff.exceptions import UnstubbedQueryError
 from fastbff.execution.executor import QueryExecutor
 from fastbff.execution.executor import SyncQueryExecutor
@@ -62,6 +63,7 @@ from fastbff.profiling import profile
 
 from .app import FastBFF
 from .composition.plan import Resolve
+from .composition.projection import SourceSelection
 from .projection import Projection
 from .testing import QueryExecutorMock
 
@@ -84,6 +86,7 @@ __all__ = [
     # Composition
     'Resolve',
     'Projection',
+    'SourceSelection',
     'QueryPlan',
     # Observability
     'ExecutionEvent',
@@ -101,5 +104,6 @@ __all__ = [
     'RegistrationError',
     'ResolveError',
     'ResolveRegistrationError',
+    'SourceSelectionError',
     'UnstubbedQueryError',
 ]

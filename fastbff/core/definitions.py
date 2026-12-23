@@ -20,7 +20,9 @@ from pydantic import TypeAdapter
 
 from fastbff.composition.plan import RenderPlan
 from fastbff.composition.plan import classify_render
+from fastbff.composition.projection import SourceSelection
 from fastbff.composition.projection import View
+from fastbff.composition.projection import derived_fields
 from fastbff.core.reflection import callable_hints
 from fastbff.exceptions import QueryRegistrationError
 
@@ -160,7 +162,7 @@ class EntityDefinition:
 
 @dataclass(frozen=True, eq=False)
 class QueryAnnotation:
-    """Immutable query declaration. Finalization prepares the two cached properties."""
+    """Immutable query declaration with cached output and rendering metadata."""
 
     original_func: Callable
     query_type: type[Query]
@@ -169,6 +171,7 @@ class QueryAnnotation:
     output_type: Any
     entity: EntityDefinition | None
     view: View | None = None
+    selection_param_name: str | None = None
 
     @classmethod
     def from_handler(cls, original_func: Callable, explicit_query_type: type[Query] | None = None) -> 'QueryAnnotation':
@@ -187,9 +190,14 @@ class QueryAnnotation:
         # (``@queries(SomeQueryType)``) covers parameterless handlers.
         query_type = explicit_query_type
         query_param_name: str | None = None
+        selection_param_name: str | None = None
         for param_name, param_type in hints.items():
             if param_name == 'return':
                 continue
+            if param_type is SourceSelection:
+                if selection_param_name is not None:
+                    raise QueryRegistrationError(f'@queries {handler_name}: multiple SourceSelection parameters.')
+                selection_param_name = param_name
             if _is_query_subclass(param_type):
                 if query_param_name is not None:
                     raise QueryRegistrationError(
@@ -236,7 +244,15 @@ class QueryAnnotation:
                     f'EntityQuery {query_type.__name__} requires a query parameter to receive the missing ids.',
                 )
             entity = EntityDefinition.from_query(query_type, expected_return)
-        return cls(original_func, query_type, query_param_name, return_type, expected_return, entity)
+        return cls(
+            original_func,
+            query_type,
+            query_param_name,
+            return_type,
+            expected_return,
+            entity,
+            selection_param_name=selection_param_name,
+        )
 
     @property
     def is_entity(self) -> bool:
@@ -272,6 +288,12 @@ class QueryAnnotation:
     def render_target(self) -> RenderPlan | None:
         """Forward references may only be available at finalization."""
         return self.view.render if self.view is not None else classify_render(self.output_type)
+
+    @cached_property
+    def selection(self) -> SourceSelection:
+        return SourceSelection(
+            self.view.columns if self.view else None, derived_fields(self.output_type, self.render_target)
+        )
 
     def __repr__(self) -> str:
         func_name = getattr(self.original_func, '__name__', str(self.original_func))

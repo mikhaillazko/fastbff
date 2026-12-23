@@ -7,6 +7,7 @@ from typing import assert_type
 
 from pydantic import BaseModel
 from sqlalchemy import Select
+from sqlalchemy import Table
 from sqlalchemy import literal
 from sqlalchemy import select
 
@@ -22,9 +23,11 @@ from fastbff import QueryExecutorMock
 from fastbff import QueryPlan
 from fastbff import QueryRouter
 from fastbff import Resolve
+from fastbff import SourceSelection
 from fastbff import SyncQueryExecutor
 from fastbff import profile
 from fastbff.sqlalchemy import SqlalchemyConverter
+from fastbff.sqlalchemy import select_page
 
 
 class Person(BaseModel):
@@ -114,7 +117,14 @@ def check_sync_fetch(sync: SyncQueryExecutor) -> None:
     assert_type(app.project(Rows, into=Team).fetch_sync(sync, Rows()), list[Team])
 
 
-def check_projections(converter: SqlalchemyConverter, statement: Select[Any]) -> None:
+def check_projections(
+    converter: SqlalchemyConverter, statement: Select[Any], table: Table, selection: SourceSelection
+) -> None:
+    assert_type(selection.columns, tuple[str, ...] | None)
+    assert_type(selection.derived, frozenset[str])
+    page = select_page(table, selection, columns=('id', 'owner'), filters={'owner': 3}, order_by=('-id',), limit=10)
+    assert_type(page, Select)
+    assert_type(converter.execute_all(page, row_type=TeamRow), list[TeamRow])
     assert_type(converter.execute_all(statement), list[dict[str, Any]])
     assert_type(converter.execute_one(statement), dict[str, Any] | None)
     assert_type(converter.execute_all(statement, row_type=TeamRow), list[TeamRow])

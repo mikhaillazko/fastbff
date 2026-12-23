@@ -54,6 +54,7 @@ class PlanQuery:
     max_batch_size: int | None = None
     view: type | None = None
     columns: tuple[str, ...] = ()
+    selection_parameter: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,7 +101,8 @@ class QueryPlan:
         lines = [f'Roots ({mode}) ' + ', '.join(q.__name__ for q in self.roots)]
         for query in self.queries:
             view = f' -> {query.view.__name__} ({", ".join(query.columns)})' if query.view else ''
-            lines.append(f'{query.query_type.__name__} -> {query.handler}{view}')
+            selection = f' [SourceSelection {query.selection_parameter}]' if query.selection_parameter else ''
+            lines.append(f'{query.query_type.__name__} -> {query.handler}{view}{selection}')
             lines.extend(f'  {edge}' for edge in query.fields)
         return '\n'.join(lines)
 
@@ -151,6 +153,7 @@ def describe_plan(plan: ExecutionPlan, roots: frozenset[type]) -> QueryPlan:
                 limit,
                 view.model if view else None,
                 view.columns if view else (),
+                entry.selection_param_name,
             )
         )
     return QueryPlan(tuple(t for t in plan.queries if t in roots), tuple(queries), plan.parallel)

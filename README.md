@@ -468,6 +468,79 @@ deprecated and still returns dictionaries. The executor resolves and
 validates the final DTO. The [sample application](integration_tests/sample_app.py)
 shows the full session dependency, mappings and routes.
 
+### Select columns and paginate at the source
+
+Declare a `SourceSelection` parameter on a query handler to receive the
+raw column names for the active view. This also works for HTTP clients
+that accept a list of fields. Ordinary fetches receive `columns=None`,
+which asks for the handler's full row. FastBFF supplies the selection
+internally and keeps it out of OpenAPI.
+
+With the quickstart and `TeamSummary` above, pass a SQLAlchemy table and
+session factory to this function once during setup.
+
+```python
+from collections.abc import Callable
+
+from pydantic import Field
+from sqlalchemy import Table
+from sqlalchemy.orm import Session
+
+from fastbff import Projection
+from fastbff import SourceSelection
+from fastbff.sqlalchemy import SqlalchemyConverter
+from fastbff.sqlalchemy import select_page
+
+
+class TeamSlice(TypedDict, total=False):
+    id: int
+    owner_id: int
+    region: str
+
+
+class BrowseTeams(Query[list[TeamSlice]]):
+    region: str
+    offset: int = Field(default=0, ge=0)
+
+
+def team_pages(
+    teams: Table, sessions: Callable[[], Session],
+) -> Projection[BrowseTeams, list[TeamSummary]]:
+    @bff.queries
+    def browse(q: BrowseTeams, selection: SourceSelection) -> list[TeamSlice]:
+        statement = select_page(
+            teams,
+            selection,
+            columns=('id', 'owner_id', 'region'),
+            filters={'region': q.region},
+            order_by=('id',),
+            limit=20,
+            offset=q.offset,
+        )
+        with sessions() as session:
+            return SqlalchemyConverter(session).execute_all(statement, row_type=TeamSlice)
+
+    return bff.project(BrowseTeams, into=TeamSummary)
+```
+
+The summary selects only `id`. SQL can still filter on `region`. A view
+with a relation reading `owner_id` also selects that key. `total=False`
+allows different raw columns per view. The output model validates the
+required fields. Keep variable filters, sort options and page boundaries
+on the query so they participate in cache identity.
+
+`columns` lists the raw columns the handler allows. `select_page` accepts
+a table, join or explicit subquery. Use `.where(...)` on its result for
+additional predicates such as tenant restrictions. Filters use equality
+with bound values or `IS NULL`. Prefix a sort key with `-` for descending
+order. Pagination requires ordering. Include a unique tie breaker.
+
+Unknown columns, missing relation keys and operations on resolved fields
+or nested paths raise `SourceSelectionError` before execution. If the sort
+key is a remote owner's name, limiting the source before resolving names
+could change which teams make the page. Use a source that can perform
+that sort or paginate after resolving the complete candidate set.
+
 ## Testing
 
 Use `QueryExecutorMock(strict=True)` for isolated tests. It raises
@@ -594,6 +667,7 @@ Library-specific errors derive from `FastBFFError`.
 | `CacheKeyError` | Recursive or unsupported cache identity |
 | `QueryCycleError` | Fetches waiting on each other's unfinished work |
 | `ResolveError` | Invalid row shape, cyclic input, changed IDs or invalid resolver mapping |
+| `SourceSelectionError` | Allowed source columns, local filters, ordering and page bounds |
 | `UnstubbedQueryError` | Missing stub in a strict mock |
 
 `RegistrationError` covers both registration errors. Pydantic validation

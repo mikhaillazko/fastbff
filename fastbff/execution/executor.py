@@ -145,6 +145,8 @@ class QueryExecutor:
             )
         handler = annotation.original_func
         extra_kwargs = self.deps_for(handler)
+        if annotation.selection_param_name is not None:
+            extra_kwargs[annotation.selection_param_name] = annotation.selection
         query_param_name = annotation.query_param_name
         query_kwargs = {query_param_name: query_obj} if query_param_name is not None else {}
 

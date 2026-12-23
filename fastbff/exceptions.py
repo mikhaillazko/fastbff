@@ -53,6 +53,10 @@ class ResolveError(FastBFFError, ValueError):
     """Raised when a relation cannot be matched to the keys of a raw row."""
 
 
+class SourceSelectionError(FastBFFError, ValueError):
+    """A source cannot safely apply the requested columns or page operations."""
+
+
 class QueryCycleError(FastBFFError, RuntimeError):
     """A query would need to wait for its own unfinished result."""
 

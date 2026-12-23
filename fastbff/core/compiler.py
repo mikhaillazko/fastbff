@@ -77,7 +77,8 @@ def compile_plan(
     bindings: dict[Callable, Mapping[str, str | None]] = {}
     resolvers: dict[Callable, None] = {}
 
-    def prepare(func: Callable, *, resolver: bool = False, query_param: str | None = None) -> None:
+    def prepare(func: Callable, *, handler: QueryAnnotation | None = None) -> None:
+        resolver = handler is None
         name = getattr(func, '__name__', type(func).__name__)
         try:
             if any(isgeneratorfunction(f) or isasyncgenfunction(f) for f in (func, func.__call__)):
@@ -85,10 +86,16 @@ def compile_plan(
             if func not in bindings:
                 bindings[func] = MappingProxyType(dict(bindings_for(func)))
             kwargs = dict.fromkeys(bindings[func])
-            if query_param is not None:
-                if query_param in kwargs:
-                    raise TypeError(f'{query_param} cannot be both a query and a dependency.')
-                kwargs[query_param] = None
+            if handler is not None:
+                for param, role in (
+                    (handler.query_param_name, 'a query'),
+                    (handler.selection_param_name, 'a SourceSelection'),
+                ):
+                    if param is None:
+                        continue
+                    if param in kwargs:
+                        raise TypeError(f'{param} cannot be both {role} and a dependency.')
+                    kwargs[param] = None
             args = (frozenset(),) if resolver else ()
             signature(func).bind(*args, **kwargs)
         except (NameError, TypeError, ValueError) as exc:
@@ -98,7 +105,9 @@ def compile_plan(
     for entry in queries.values():
         render = entry.render_target
         _ = entry.output_adapter
-        prepare(entry.original_func, query_param=entry.query_param_name)
+        if entry.selection_param_name is not None:
+            _ = entry.selection
+        prepare(entry.original_func, handler=entry)
         if render is not None:
             for marker in render.resolves():
                 if marker.resolver is not None:
@@ -107,5 +116,5 @@ def compile_plan(
                     _check_entity(marker.query_type, queries)
             validate_keys(render, entry.return_type, queries)
     for resolver in resolvers:
-        prepare(resolver, resolver=True)
+        prepare(resolver)
     return ExecutionPlan(queries, MappingProxyType(bindings), parallel, on_event)

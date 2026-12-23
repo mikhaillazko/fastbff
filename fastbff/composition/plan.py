@@ -174,12 +174,8 @@ def _inspect_fields(model: Model, inferred: Mapping[str, type] | None) -> Iterat
             yield NestedField(name, alias, collection, not info.is_required(), core)
 
 
-def classify_render(target: Any, *, inferred: Mapping[str, type] | None = None) -> RenderPlan | None:
-    """Visit each model once, then retain paths leading to a Resolve field.
-
-    Reverse reachability handles mutually recursive types even when the
-    first back edge precedes the only relation in declaration order.
-    """
+def model_shape(target: Any) -> tuple[str, Model] | None:
+    """Find the top-level model in a supported single, list or mapping result."""
     target = _unwrap(target)
     kind = 'single'
     if get_origin(target) in (list, dict):
@@ -190,6 +186,19 @@ def classify_render(target: Any, *, inferred: Mapping[str, type] | None = None) 
         target = _unwrap(args[-1])
     if not isinstance(target, type) or not issubclass(target, BaseModel):
         return None
+    return kind, target
+
+
+def classify_render(target: Any, *, inferred: Mapping[str, type] | None = None) -> RenderPlan | None:
+    """Visit each model once, then retain paths leading to a Resolve field.
+
+    Reverse reachability handles mutually recursive types even when the
+    first back edge precedes the only relation in declaration order.
+    """
+    shape = model_shape(target)
+    if shape is None:
+        return None
+    kind, target = shape
 
     graph: dict[Model, tuple[ResolveField | NestedField, ...]] = {}
     parents: dict[Model, set[Model]] = defaultdict(set)

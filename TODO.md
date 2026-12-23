@@ -34,7 +34,7 @@ Each step gets its own commit with its tests and a decision record here.
   for ambiguous roles, extra inputs and application-specific behavior.
 - [x] P6 Correlate actual query, cache and field work in a request profile.
   Test shared batches, concurrent requests, errors and payload privacy.
-- [ ] P7 Let capable sources do less work. Exercise column selection and
+- [x] P7 Let capable sources do less work. Exercise column selection and
   filtering, ordering and pagination with SQLAlchemy and SQLite. Protect
   relation keys and reject unsafe operations on derived fields.
 
@@ -132,6 +132,30 @@ exit. Tested concurrent requests, nested scopes, sync routes, cancellation,
 empty batches, privacy and the README example. All 233 tests passed on
 Python 3.12. All 13 focused tests passed on Python 3.14 and the minimum
 stack. Static checks passed.
+
+#### P7 · Source selection and SQL pages
+
+Use a typed `SourceSelection` handler argument. Keep it separate from
+FastAPI dependencies and the query's cache key. The provider fixes the
+view, and the query carries the changing page inputs. Include raw aliases
+and relation keys. A defaulted field absent from a declared row needs no
+column. Regular providers request the full row.
+
+The optional SQLAlchemy helper builds a SELECT from a table, join or
+explicit subquery with an allowlist. It leaves access predicates with
+the handler. Apply equality filters, ordering and the page boundary in
+SQL. Reject unavailable keys, resolved or computed names and nested
+paths before executing. Require ordering for pagination. Callers must
+choose a unique tie breaker. The statement has a dynamic column count,
+so return `Select` across SQLAlchemy 2.0 and 2.1. The converter retains
+typed rows with `row_type`.
+
+SQLite executed the summary with just `id` and the detail with two more
+ID columns. Tenant and region restrictions, ordering and offset produced
+one detail batch of three IDs. Verified bound filters, NULL, repeated
+page reads, defaults, computed fields and the runnable README examples.
+All 255 tests passed on Python 3.12. All 27 focused checks passed on
+Python 3.14 and the minimum stack. Both consumer typing checks passed.
 
 ## Progress
 
