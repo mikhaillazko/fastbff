@@ -33,13 +33,15 @@ class PlanField:
     query_type: type | None = None
     resolver: PlanCall | None = None
     nested: type | None = None
+    batch_fields: tuple[str, ...] = ()
 
     def __str__(self) -> str:
         target = self.query_type or self.nested
         label = target.__name__ if target else str(self.resolver)
         source = f' from {self.source}' if self.source != self.field else ''
         many = '[]' if self.collection else ''
-        return f'{self.model.__name__}.{self.field}{many}{source} -> {label}'
+        batch = f' [batch {", ".join(self.batch_fields)}]' if len(self.batch_fields) > 1 else ''
+        return f'{self.model.__name__}.{self.field}{many}{source} -> {label}{batch}'
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +49,7 @@ class PlanQuery:
     query_type: type
     handler: PlanCall
     fields: tuple[PlanField, ...]
+    max_batch_size: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,6 +115,11 @@ def describe_plan(plan: ExecutionPlan, roots: frozenset[type]) -> QueryPlan:
         render = entry.render_target
         if render:
             for model, items in render.fields.items():
+                batches = {}
+                for group in render.groups[model]:
+                    if isinstance(group, tuple):
+                        names = tuple(field.name for field in group)
+                        batches.update((name, names) for name in names)
                 for item in items:
                     args = model, item.name, item.alias or item.name, item.is_collection
                     if isinstance(item, NestedField):
@@ -119,6 +127,11 @@ def describe_plan(plan: ExecutionPlan, roots: frozenset[type]) -> QueryPlan:
                     else:
                         marker = item.resolve
                         resolver = call(marker.resolver) if marker.resolver is not None else None
-                        fields.append(PlanField(*args, query_type=marker.query_type, resolver=resolver))
-        queries.append(PlanQuery(query_type, call(entry.original_func), tuple(fields)))
+                        fields.append(
+                            PlanField(
+                                *args, query_type=marker.query_type, resolver=resolver, batch_fields=batches[item.name]
+                            )
+                        )
+        limit = entry.entity.max_batch_size if entry.entity else None
+        queries.append(PlanQuery(query_type, call(entry.original_func), tuple(fields), limit))
     return QueryPlan(tuple(t for t in plan.queries if t in roots), tuple(queries), plan.parallel)

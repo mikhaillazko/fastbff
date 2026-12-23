@@ -11,15 +11,15 @@ from typing import Protocol
 
 from pydantic import BaseModel
 
+from fastbff.composition.plan import FieldGroup
 from fastbff.composition.plan import NestedField
 from fastbff.composition.plan import RenderPlan
 from fastbff.composition.plan import Resolve
 from fastbff.composition.plan import ResolveField
 from fastbff.composition.plan import classify_render
 from fastbff.events import Observer
-from fastbff.events import ResolveEvent
 from fastbff.events import add_context
-from fastbff.events import observe
+from fastbff.events import observe_fields
 from fastbff.exceptions import ResolveError
 
 
@@ -70,31 +70,35 @@ async def _merge(
                 raise ResolveError(f'Cyclic raw row encountered while resolving {model.__name__}.')
             paths.append(path | {node})
 
-    async def column_for(field: ResolveField | NestedField) -> list[Any]:
+    async def columns_for(group: FieldGroup) -> dict[str, list[Any]]:
+        if not isinstance(group, NestedField):
+            return await _render_resolve(model, group, dict_rows, executor)
         try:
-            if isinstance(field, ResolveField):
-                return await _render_resolve(model, field, dict_rows, executor)
-            return await _render_nested(plan, field, dict_rows, executor, paths)
+            return {group.name: await _render_nested(plan, group, dict_rows, executor, paths)}
         except Exception as exc:
-            add_context(exc, f'While resolving {model.__name__}.{field.name}.')
+            add_context(exc, f'While resolving {model.__name__}.{group.name}.')
             raise
 
-    if executor.parallel and len(all_fields) > 1:
+    groups = plan.groups[model]
+    columns = {}
+    if executor.parallel and len(groups) > 1:
         try:
-            async with asyncio.TaskGroup() as group:
-                tasks = [group.create_task(column_for(field)) for field in all_fields]
+            async with asyncio.TaskGroup() as tasks:
+                running = [tasks.create_task(columns_for(group)) for group in groups]
         except ExceptionGroup as errors:
             # Preserve single exceptions (including FastAPI HTTPException).
             # Simultaneous failures retain all their tracebacks in the group.
             if len(errors.exceptions) == 1:
                 raise errors.exceptions[0] from None
             raise
-        columns = [task.result() for task in tasks]
+        for task in running:
+            columns.update(task.result())
     else:
-        columns = [await column_for(field) for field in all_fields]
+        for group in groups:
+            columns.update(await columns_for(group))
 
-    for field, column in zip(all_fields, columns, strict=True):
-        for row, value in zip(dict_rows, column, strict=True):
+    for field in all_fields:
+        for row, value in zip(dict_rows, columns[field.name], strict=True):
             key = field.key(row)
             if key in row or not field.has_default:
                 row[key] = value
@@ -108,11 +112,9 @@ def _is_key_iterable(value: Any) -> bool:
     return isinstance(value, Iterable) and not isinstance(value, (str, bytes, Mapping))
 
 
-async def _render_resolve(
-    model: type[BaseModel], field: ResolveField, rows: list[dict[str, Any]], executor: ResolutionContext
-) -> list[Any]:
-    """Phase 1+2 for one resolve field → a per-row list of substituted values."""
-    normalize = executor.key_normalizer(field.resolve)
+def _collect(
+    field: ResolveField, rows: list[dict[str, Any]], normalize: Callable[[Any], Any]
+) -> tuple[list[Any], set[Any]]:
     keys: list[Any] = []
     ids: set[Any] = set()
     for row in rows:
@@ -131,18 +133,48 @@ async def _render_resolve(
             ids.add(key)
             keys.append(key)
 
-    observation = (
-        observe(executor.on_event, lambda t, e: ResolveEvent(t, e, model, field.name, len(ids)))
-        if executor.on_event is not None
-        else nullcontext()
-    )
-    with observation:
-        result_map = await executor.resolve_ids(field.resolve, frozenset(ids)) if ids else {}
-        if not isinstance(result_map, Mapping):
-            raise ResolveError(f'{field.name} requires a resolver returning a mapping keyed by the requested IDs.')
-    if field.is_collection:
-        return [[result_map[k] for k in items if k in result_map] for items in keys]
-    return [result_map.get(key) if key is not None else None for key in keys]
+    return keys, ids
+
+
+async def _render_resolve(
+    model: type[BaseModel], fields: tuple[ResolveField, ...], rows: list[dict[str, Any]], executor: ResolutionContext
+) -> dict[str, list[Any]]:
+    """Collect each column once, fetch the union and reconstruct each field independently."""
+    marker = fields[0].resolve
+    normalize = executor.key_normalizer(marker)
+    inputs = {}
+    sizes = {}
+    ids: set[Any] = set()
+    for field in fields:
+        try:
+            keys, distinct = _collect(field, rows, normalize)
+        except Exception as exc:
+            add_context(exc, f'While resolving {model.__name__}.{field.name}.')
+            raise
+        inputs[field.name] = keys
+        sizes[field.name] = len(distinct)
+        ids.update(distinct)
+
+    observation = observe_fields(executor.on_event, model, sizes) if executor.on_event is not None else nullcontext()
+    try:
+        with observation:
+            result = await executor.resolve_ids(marker, frozenset(ids)) if ids else {}
+            if not isinstance(result, Mapping):
+                raise ResolveError(
+                    f'{fields[0].name} requires a resolver returning a mapping keyed by the requested IDs.'
+                )
+    except Exception as exc:
+        for field in fields:
+            add_context(exc, f'While resolving {model.__name__}.{field.name}.')
+        raise
+    columns = {}
+    for field in fields:
+        keys = inputs[field.name]
+        if field.is_collection:
+            columns[field.name] = [[result[k] for k in items if k in result] for items in keys]
+        else:
+            columns[field.name] = [result.get(key) if key is not None else None for key in keys]
+    return columns
 
 
 async def _render_nested(

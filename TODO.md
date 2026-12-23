@@ -23,7 +23,7 @@ Each step gets its own commit with its tests and a decision record here.
 - [x] P2 Check semantic IDs at compilation. Reject conflicting `NewType`
   keys in typed rows, including aliases and nested collections. Keep
   ordinary mappings and existing key normalization working.
-- [ ] P3 Batch compatible sibling relations. Preserve order, duplicates,
+- [x] P3 Batch compatible sibling relations. Preserve order, duplicates,
   missing values, error context, cancellation and individual field events.
   Keep custom resolvers and distinct request contexts independent.
 - [ ] P4 Compile reusable Pydantic projections over one source query.
@@ -71,6 +71,21 @@ untyped inputs on the existing validation path. This catches wiring errors
 in annotations. Incorrectly labeled runtime values can still pass. The six new checks passed
 on the minimum framework versions and Python 3.14. All 202 tests and
 static checks passed on the locked Python 3.12 environment.
+
+#### P3 · Shared sibling batches and backend limits
+
+Compile groups in first-field order for identical ID-only entity queries
+on one model. Keep extra inputs, length-constrained ID collections and
+custom resolvers separate. A loader can set `batch_fields = False`.
+Expose groups in the plan. Preserve per-field events, ordered duplicates,
+optional defaults and negative cache entries. Updated the existing
+mixed scalar and generator test to expect one union of keys.
+
+`max_batch_size` chunks only misses, after reservation. Publish one cache
+result once all chunks validate. Ignore rows belonging to other chunks.
+Tests cover cancellation, failure, retry, the three opt-out cases and the
+820-page experiment. All 215 tests passed on Python 3.12. Entity and
+batching tests also passed on the minimum stack and Python 3.14.
 
 ## Progress
 

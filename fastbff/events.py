@@ -79,6 +79,14 @@ def check_observer(observer: Observer | None) -> None:
         raise TypeError('on_event must be a synchronous callable.')
 
 
+def _emit(observer: Observer, event: ExecutionEvent) -> None:
+    try:
+        observer(event)
+    except Exception as exc:
+        # A traceback here could include the original handler's inputs.
+        _logger.error('fastbff on_event observer failed (%s)', type(exc).__name__)
+
+
 @contextmanager
 def observe(
     observer: Observer,
@@ -93,11 +101,23 @@ def observe(
         error = type(exc)
         raise
     finally:
-        try:
-            observer(event(perf_counter() - start, error))
-        except Exception as exc:
-            # A traceback here could include the original handler's inputs.
-            _logger.error('fastbff on_event observer failed (%s)', type(exc).__name__)
+        _emit(observer, event(perf_counter() - start, error))
+
+
+@contextmanager
+def observe_fields(observer: Observer, model: type, sizes: dict[str, int]) -> Generator[None, None, None]:
+    """Keep per-field key counts even when multiple fields share one fetch."""
+    start = perf_counter()
+    error = None
+    try:
+        yield
+    except BaseException as exc:
+        error = type(exc)
+        raise
+    finally:
+        duration = perf_counter() - start
+        for name, size in sizes.items():
+            _emit(observer, ResolveEvent(duration, error, model, name, size))
 
 
 def add_context(exc: Exception, message: str) -> None:

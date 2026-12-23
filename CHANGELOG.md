@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Sibling fields using the same ID-only entity query share a lookup.
+  Set `batch_fields = False` on the loader to preserve separate calls.
+- `EntityQuery.max_batch_size` can bound backend requests for missing IDs.
 - **Sibling relations run sequentially by default.** Choose
   `FastBFF(parallel=True)` only when all dependencies used concurrently
   support it. Sync workers have separate capacity and no thread affinity.

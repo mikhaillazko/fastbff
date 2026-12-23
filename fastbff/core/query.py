@@ -93,7 +93,13 @@ class EntityQuery[K, V](Query[dict[K, V]]):
     Entity caching is now **explicit** — a plain ``Query[dict[K, V]]`` gets
     call-level caching only, so adding an unrelated iterable field never
     silently changes cache semantics.
+
+    Set batch_fields = False to keep sibling relation lookups separate.
+    Set max_batch_size to bound the number of missing keys in a handler call.
     """
+
+    batch_fields: ClassVar[bool] = True
+    max_batch_size: ClassVar[int | None] = None
 
     @field_validator('*')
     @classmethod

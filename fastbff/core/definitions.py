@@ -135,9 +135,10 @@ class EntityDefinition:
     key_adapter: TypeAdapter[Any]
     key_type: Any
     value_type: Any
+    max_batch_size: int | None
 
     @classmethod
-    def from_query(cls, query_type: type[Query], output: Any) -> 'EntityDefinition':
+    def from_query(cls, query_type: type[EntityQuery], output: Any) -> 'EntityDefinition':
         if get_origin(output) is not dict:
             raise QueryRegistrationError(f'{query_type.__name__} must declare EntityQuery[K, V].')
         key, value = get_args(output)
@@ -146,8 +147,13 @@ class EntityDefinition:
         origin = get_origin(field.annotation)
         container = origin if origin in (list, tuple, set) else tuple if origin in (Sequence, Iterable) else frozenset
         alias = field.validation_alias
+        limit = query_type.max_batch_size
+        if limit is not None and (type(limit) is not int or limit <= 0):
+            raise QueryRegistrationError(f'{query_type.__name__}.max_batch_size must be a positive integer or None.')
+        if not isinstance(query_type.batch_fields, bool):
+            raise QueryRegistrationError(f'{query_type.__name__}.batch_fields must be a boolean.')
         return cls(
-            name, alias if isinstance(alias, str) else name, container, TypeAdapter(key), key, _strip_none(value)
+            name, alias if isinstance(alias, str) else name, container, TypeAdapter(key), key, _strip_none(value), limit
         )
 
 

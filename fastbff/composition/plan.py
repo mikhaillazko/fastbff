@@ -20,6 +20,7 @@ from typing import get_type_hints
 from pydantic import BaseModel
 from pydantic import PydanticUndefinedAnnotation
 
+from fastbff.core.query import EntityQuery
 from fastbff.exceptions import ResolveRegistrationError
 
 type Model = type[BaseModel]
@@ -72,11 +73,44 @@ class NestedField(FieldPlan):
     model: Model
 
 
+type FieldGroup = NestedField | tuple[ResolveField, ...]
+
+
+def _field_groups(fields: tuple[ResolveField | NestedField, ...]) -> tuple[FieldGroup, ...]:
+    """Only ID-only queries can share a batch without evaluating extra defaults."""
+    groups: list[NestedField | list[ResolveField]] = []
+    by_query: dict[type, list[ResolveField]] = {}
+    for item in fields:
+        if isinstance(item, NestedField):
+            groups.append(item)
+            continue
+        query = item.resolve.query_type
+        if (
+            query is not None
+            and issubclass(query, EntityQuery)
+            and query.batch_fields
+            and len(query.model_fields) == 1
+            and not any(hasattr(m, 'max_length') for m in next(iter(query.model_fields.values())).metadata)
+        ):
+            if query not in by_query:
+                by_query[query] = []
+                groups.append(by_query[query])
+            by_query[query].append(item)
+        else:
+            groups.append([item])
+    return tuple(tuple(group) if isinstance(group, list) else group for group in groups)
+
+
 @dataclass(frozen=True, slots=True)
 class RenderPlan:
     kind: str
     root: Model
     fields: Mapping[Model, tuple[ResolveField | NestedField, ...]]
+    groups: Mapping[Model, tuple[FieldGroup, ...]] = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        groups = {model: _field_groups(items) for model, items in self.fields.items()}
+        object.__setattr__(self, 'groups', MappingProxyType(groups))
 
     def resolves(self) -> Iterator[Resolve]:
         for fields in self.fields.values():

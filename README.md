@@ -155,8 +155,10 @@ The check compares annotations. It cannot detect mislabeled integer values.
 A provider compiles an immutable plan for its selected queries. It follows
 nested Pydantic fields, including recursive models, without attaching
 state to the DTO classes. At dispatch, each relation field collects its
-distinct keys across the page, issues a batch if needed, and substitutes
-values into copies of the rows. Nested rows are batched at each level.
+distinct keys across the page. Sibling fields on the same model that
+use the same ID-only entity query share a batch. For example, owners
+`{10, 20}` and reviewers `{20, 30}` load `{10, 20, 30}` once. The renderer
+substitutes results into copies of the rows. Nested rows batch at each level.
 Already constructed DTOs skip relation loading. Keep raw input trees finite.
 
 - `Resolve(FetchUsers)` targets a registered entity query. Its only required
@@ -296,6 +298,18 @@ missing keys. Treat them as a set even if the input uses a list. A
 query-form relation requires that field validation preserve the collected
 keys. Choose a custom resolver for transformations.
 
+Sibling batching requires that a key's result be independent of other
+keys in the batch. Set `batch_fields = False` on an entity query to keep
+its field calls separate. Queries with additional input fields, ID
+collections with a declared maximum length and custom resolvers stay
+separate automatically. The request cache still reuses overlapping IDs.
+
+Set `max_batch_size = 100` on an entity query to limit each backend call
+to 100 missing IDs. Chunks run sequentially and publish their results to
+the request cache together after all chunks validate. The limit applies
+to direct fetches too. A Pydantic length constraint instead checks the
+entire input when constructing the query.
+
 Override `cache_key()` for a custom value-based identity. Include every
 input that changes results, including authorization context represented
 on the query. The executor supplies the concrete query type. For an
@@ -417,7 +431,8 @@ instrumented.include_router(router)
 A `QueryEvent` describes each real fetch, including cache hits, misses,
 shared work and partial batches. Entity counts report distinct requested
 keys, newly claimed keys and keys already in flight. A `ResolveEvent`
-describes one relation batch, including an empty one. Both events carry
+describes one relation field, including an empty one. Fields that share
+a batch report their own key counts and the same elapsed time. Both events carry
 duration in seconds, status and the exception class on failure. They
 exclude inputs, IDs, results and error messages. Ordinary observer
 exceptions are logged and leave dispatch results unchanged.

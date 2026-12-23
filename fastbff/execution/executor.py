@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from collections.abc import Mapping
+from itertools import batched
 from typing import Any
 from typing import Self
 from typing import cast
@@ -144,10 +145,22 @@ class QueryExecutor:
             ids = frozenset(getattr(query_obj, ids_field))
             bucket_key = self._cache.query_key(query_obj, ids_field)
 
-            async def entity_fetcher(missing: frozenset[Any]) -> dict[Any, Any]:
+            async def load_batch(missing: frozenset[Any]) -> dict[Any, Any]:
                 return await validated_call(
                     {param_name: query_obj.model_copy(update={ids_field: entity.container(missing)})}
                 )
+
+            async def entity_fetcher(missing: frozenset[Any]) -> dict[Any, Any]:
+                limit = entity.max_batch_size
+                if limit is None or len(missing) <= limit:
+                    return await load_batch(missing)
+                # Reserve the whole miss once and publish only after every chunk
+                # validates. A backend can return extra rows from a different chunk.
+                combined = {}
+                for chunk in batched(missing, limit):
+                    loaded = await load_batch(frozenset(chunk))
+                    combined.update((key, loaded[key]) for key in chunk if key in loaded)
+                return combined
 
             result = await self._cache.get_or_fetch_entities(bucket_key, ids, entity_fetcher, lookup=lookup)
             return cast(T, result)
