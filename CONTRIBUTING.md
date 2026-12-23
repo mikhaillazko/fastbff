@@ -6,21 +6,23 @@ green.
 
 ## Design principles
 
-Before changing the public surface, skim [`CLAUDE.md`](CLAUDE.md) — it captures
-the three rules the API is held to:
+Before changing the public API, read the [design principles](AGENTS.md#design-principles)
+and [architecture overview](AGENTS.md#architecture).
 
-1. **Simplicity in DX.** Judge every feature by what the end developer has to
-   write. Move work into the framework rather than asking the user to spell it
-   out.
-2. **Typing everywhere, no `# type: ignore`.** The public surface and the
-   examples must type-check cleanly without ignores or casts. If an idiom needs
-   `# type: ignore`, that's a signal the design is wrong — change the API.
-3. **Annotation + reflection over duplicated declaration.** When a fact is
-   already in a type annotation, recover it with `typing.get_type_hints` /
-   `get_args` / `get_origin` instead of asking the user to declare it twice.
+## Shared agent instructions
 
-`CLAUDE.md` also has an architecture tour (composition root, the two cache
-layers, the anyio async bridge) worth reading before touching the executor.
+Edit [AGENTS.md](AGENTS.md) for both Codex and Claude Code.
+`CLAUDE.md` is a relative symlink to that file. Keep each project skill in
+`.claude/skills/<name>/SKILL.md`. The `.agents/skills` symlink exposes the
+same directory to Codex.
+
+| Workflow | Codex | Claude Code |
+| --- | --- | --- |
+| [Pull requests](.claude/skills/fastbff-pr/SKILL.md) | `$fastbff-pr` | `/fastbff-pr` |
+| [Releases](.claude/skills/fastbff-release/SKILL.md) | `$fastbff-release` | `/fastbff-release` |
+
+If Git checks out links as plain files, enable symlinks for automatic
+discovery or point the tool directly at `AGENTS.md` and the skill files above.
 
 ## Prerequisites
 
