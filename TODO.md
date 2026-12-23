@@ -39,6 +39,7 @@ records the reason, the behavior to expect and how it was checked. Follow
 - [x] A5b Accept multi-column SQLAlchemy 2.1 selects in typed callers
 - [x] A19 Update the public guide and verify distributions
 - [x] A19b Check the installed wheel and current SQLAlchemy typing in CI
+- [x] A20 Fix the locked dependency audit on PR #13
 
 ## Decisions and evidence
 
@@ -392,6 +393,20 @@ environment without the SQLAlchemy extra, check py.typed and run the README
 test in isolated import mode. The local Python 3.14 reproduction passed.
 Parsed the workflow YAML and checked its shell syntax. GitHub Actions and
 release workflows were not triggered.
+
+### A20 · Audit the dependency lock
+
+The [first audit on PR #13](https://github.com/mikhaillazko/fastbff/actions/runs/51206312193/job/158161541720)
+reported 63 advisories across four versions inherited from master. Update
+the lock to AnyIO 4.16.0, certifi 2026.11.20, filelock 4.7.0 and virtualenv
+21.19.0. Their requirements also move distlib, packaging, python-discovery
+and typing-extensions. Keep the published version ranges, CI audit scope
+and minimum-version compatibility tests unchanged.
+
+The same frozen export and pip-audit command used in CI found no known
+vulnerabilities locally, with no ignored advisories. After syncing the
+new lock, all 194 tests passed on each of Python 3.12, 3.13 and 3.14.
+Ruff, formatting and the package and consumer type checks also passed.
 
 ## Latest local verification · 2026-12-23
 
