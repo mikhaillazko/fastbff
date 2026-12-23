@@ -97,6 +97,7 @@ async def check_fetch(ex: QueryExecutor, mock: QueryExecutorMock) -> None:
     assert_type(await app.project(First, into=Team).fetch(ex, First()), Team | None)
     assert_type(await app.project(Single, into=Team).fetch(ex, Single()), Team)
     assert_type(await app.project(MaybeRows, into=Team).fetch(ex, MaybeRows()), list[Team] | None)
+    assert_type(app.project(Rows, into=Team, via=(People,)), Projection[Rows, list[Team]])
 
 
 def check_sync_fetch(sync: SyncQueryExecutor) -> None:

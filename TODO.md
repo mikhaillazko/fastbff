@@ -29,7 +29,7 @@ Each step gets its own commit with its tests and a decision record here.
 - [x] P4 Compile reusable Pydantic projections over one source query.
   Verify independent FastAPI signatures for summary and detail views,
   typed sync and async execution, overrides, validation and cache isolation.
-- [ ] P5 Infer one-hop relations from semantic keys and the view's allowed
+- [x] P5 Infer one-hop relations from semantic keys and the view's allowed
   loaders. Require exactly one match. Keep explicit `Resolve` available
   for ambiguous roles, extra inputs and application-specific behavior.
 - [ ] P6 Correlate actual query, cache and field work in a request profile.
@@ -102,6 +102,21 @@ Tests cover scalar rows, optional results, pages, cache isolation, retry,
 strict mocks, custom resolvers, request headers and FastAPI overrides.
 The locked suite passed all 222 tests. The documented routes and projection
 tests passed on Python 3.14. Both consumer typing checks passed.
+
+#### P5 · One-hop discovery
+
+Use the raw column name or string validation alias to choose the role.
+The type of the key alone cannot distinguish owners from reviewers.
+Compare its exact semantic ID and the target type with the registered
+`via` candidates. Require one eligible match and never select from all
+registered handlers. An explicit `Resolve` wins. Independent dynamic
+fetch roots still use `include`. Inference is limited to direct view
+fields. Their loaders can use the existing explicit nested relations.
+
+Verified ambiguous and missing matches, extra inputs, wrong ID types,
+collection shape, duplicate candidates, plan markers, stable views and
+OpenAPI isolation. All 227 locked tests passed on Python 3.12. Discovery
+and the README examples also passed on the minimum framework versions.
 
 ## Progress
 

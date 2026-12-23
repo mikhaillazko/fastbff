@@ -13,10 +13,15 @@ def test_readme_quickstart(tmp_path):
     projection = section.split('## Project one handler into different responses\n', 1)[1]
     routes = projection.split('```python\n', 1)[1].split('\n```', 1)[0]
     example = tmp_path / 'example.py'
-    example.write_text(code + '\n\n' + routes)
+    discovery = projection.split('### Discover one-hop relations\n', 1)[1]
+    cards = discovery.split('```python\n', 1)[1].split('\n```', 1)[0]
+    example.write_text('\n\n'.join((code, routes, cards)))
     api = runpy.run_path(str(example))['api']
 
     with TestClient(api) as client:
+        assert client.get('/cards').json() == [
+            {'owner': {'id': 10, 'name': 'user-10'}, 'reviewer': {'id': 20, 'name': 'user-20'}}
+        ]
         assert client.get('/team-summaries').json() == [{'id': 1}, {'id': 2}, {'id': 3}]
         for path in ('/teams', '/teams-sync', '/team-details'):
             response = client.get(path)

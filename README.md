@@ -238,6 +238,66 @@ providers. Each view has its own request cache. Registering the same view
 again reuses its provider. Use `mock.stub_projection(summary, results)` to
 stub a single view independently of `mock.stub_query`.
 
+### Discover one-hop relations
+
+To keep a response model independent of its loader, supply an explicit
+set of candidates with `via`. This example builds on the quickstart's
+`User`, `Query`, `EntityQuery` and `FastBFF` imports.
+
+```python
+from typing import NewType
+
+from pydantic import Field
+
+UserId = NewType('UserId', int)
+
+
+class Directory(EntityQuery[UserId, User]):
+    ids: frozenset[UserId]
+
+
+class Record(TypedDict):
+    owner_id: UserId
+    reviewer_id: UserId
+
+
+class ReadTeams(Query[list[Record]]):
+    pass
+
+
+class Card(BaseModel):
+    owner: User = Field(validation_alias='owner_id')
+    reviewer: User = Field(validation_alias='reviewer_id')
+
+
+@bff.queries
+async def directory(q: Directory) -> dict[UserId, User]:
+    return {i: User(id=i, name=f'user-{i}') for i in q.ids}
+
+
+@bff.queries(ReadTeams)
+async def records() -> list[Record]:
+    return [{'owner_id': UserId(10), 'reviewer_id': UserId(20)}]
+
+
+cards = bff.project(ReadTeams, into=Card, via=(Directory,))
+
+
+@api.get('/cards')
+async def team_cards(ex: Annotated[QueryExecutor, Depends(cards.provider)]) -> list[Card]:
+    return await cards.fetch(ex, ReadTeams())
+```
+
+Both roles share one `Directory` batch. A top-level field selects a
+`TypedDict` column by name or string validation alias. FastBFF matches
+its exact `NewType` key and the target value type, including collection
+items. A local field can keep the ID or expose its underlying type.
+Zero or multiple eligible loaders fail at setup. A loader that needs
+additional required query inputs must be called by a custom resolver.
+Explicit `Resolve` links take precedence. Only selected candidates and
+declared dependencies enter the provider. Use explicit links for nested
+relations. No lookup is inferred from a plain `int` or `str`.
+
 ## FastAPI integration
 
 ### Route-specific providers

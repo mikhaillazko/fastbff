@@ -9,8 +9,12 @@ from typing import get_origin
 from typing import get_type_hints
 from typing import is_typeddict
 
+from pydantic import BaseModel
+
 from fastbff.composition.plan import NestedField
 from fastbff.composition.plan import RenderPlan
+from fastbff.composition.plan import Resolve
+from fastbff.composition.plan import _field_target
 from fastbff.composition.plan import _unwrap
 from fastbff.core.definitions import QueryAnnotation
 from fastbff.exceptions import ResolveRegistrationError
@@ -40,6 +44,65 @@ def element_type(annotation: Any) -> Any:
     if len(args) == 1 or (origin is tuple and len(args) == 2 and args[1] is ...):
         return _unwrap(args[0])
     return Any
+
+
+def infer_links(
+    model: type[BaseModel], columns: Mapping[str, Any], candidates: tuple[QueryAnnotation, ...]
+) -> dict[str, type]:
+    """Resolve a single typed link from a declared column to a field.
+
+    Only the explicitly supplied operations participate. Never infer a
+    column from an ID type, since several roles can share that type.
+    """
+    available = []
+    for candidate in candidates:
+        if candidate.entity is None:
+            raise ResolveRegistrationError(f'{candidate.query_type.__name__} in via must be an EntityQuery.')
+        if not candidate.required_entity_inputs:
+            available.append(candidate)
+
+    links: dict[str, type] = {}
+    for name, info in model.model_fields.items():
+        if any(isinstance(marker, Resolve) for marker in info.metadata):
+            continue
+        key = info.validation_alias if info.validation_alias is not None else name
+        if not isinstance(key, str) or key not in columns:
+            continue
+        many, target = _field_target(info.annotation)
+        column = columns[key]
+        label = f'{model.__name__}.{name} from {key!r}'
+        if (many and isinstance(_unwrap(column), NewType)) or (not many and isinstance(element_type(column), NewType)):
+            raise ResolveRegistrationError(f'{label} must agree on a single key or a collection of keys.')
+        source = element_type(column) if many else _unwrap(column)
+        if source is target or target is Any:
+            continue
+        if not isinstance(source, NewType):
+            if (
+                candidates
+                and isinstance(target, type)
+                and issubclass(target, BaseModel)
+                and source in (int, str, bytes, float, bool)
+            ):
+                raise ResolveRegistrationError(f'{label} needs a NewType ID for discovery or an explicit Resolve.')
+            continue
+        # A local scalar may expose the semantic ID using its underlying type.
+        if target is source.__supertype__:
+            continue
+        matches = [
+            item.query_type
+            for item in available
+            if _unwrap(item.entity_key_type) is source and _unwrap(item.entity_value_type) is target
+        ]
+        if len(matches) != 1:
+            found = ', '.join(sorted(query.__name__ for query in matches)) or 'none'
+            target_name = getattr(target, '__name__', str(target))
+            raise ResolveRegistrationError(
+                f'{label} needs one loader for {source.__name__} -> {target_name}. '
+                f'Matching loaders: {found}. Pass via=(Loader,) or declare Resolve explicitly. '
+                'Use a resolver for additional required inputs.'
+            )
+        links[name] = matches[0]
+    return links
 
 
 def validate_keys(render: RenderPlan, raw_type: Any, queries: Mapping[type, QueryAnnotation]) -> None:

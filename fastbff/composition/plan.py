@@ -66,6 +66,7 @@ class FieldPlan:
 @dataclass(frozen=True, slots=True)
 class ResolveField(FieldPlan):
     resolve: Resolve
+    inferred: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,13 +139,17 @@ def _field_target(annotation: Any) -> tuple[bool, Any]:
     return False, core
 
 
-def _inspect_fields(model: Model) -> Iterator[ResolveField | NestedField]:
+def prepare_model(model: Model) -> None:
     try:
         # A no-op for complete models. Forward references may have been
         # defined between decorator execution and finalization.
         model.model_rebuild()
     except PydanticUndefinedAnnotation as exc:
         raise ResolveRegistrationError(f'Cannot resolve fields of {model.__name__}. {exc}') from exc
+
+
+def _inspect_fields(model: Model, inferred: Mapping[str, type] | None) -> Iterator[ResolveField | NestedField]:
+    prepare_model(model)
     hints = None
     for name, info in model.model_fields.items():
         resolves = [marker for marker in info.metadata if isinstance(marker, Resolve)]
@@ -163,11 +168,13 @@ def _inspect_fields(model: Model) -> Iterator[ResolveField | NestedField]:
         alias = info.validation_alias if isinstance(info.validation_alias, str) else None
         if resolves:
             yield ResolveField(name, alias, collection, not info.is_required(), resolves[0])
+        elif inferred and name in inferred:
+            yield ResolveField(name, alias, collection, not info.is_required(), Resolve(inferred[name]), inferred=True)
         elif isinstance(core, type) and issubclass(core, BaseModel):
             yield NestedField(name, alias, collection, not info.is_required(), core)
 
 
-def classify_render(target: Any) -> RenderPlan | None:
+def classify_render(target: Any, *, inferred: Mapping[str, type] | None = None) -> RenderPlan | None:
     """Visit each model once, then retain paths leading to a Resolve field.
 
     Reverse reachability handles mutually recursive types even when the
@@ -192,7 +199,7 @@ def classify_render(target: Any) -> RenderPlan | None:
         model = todo.pop()
         if model in graph:
             continue
-        graph[model] = tuple(_inspect_fields(model))
+        graph[model] = tuple(_inspect_fields(model, inferred if model is target else None))
         for item in graph[model]:
             if isinstance(item, ResolveField):
                 needed.add(model)

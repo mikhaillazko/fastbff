@@ -14,12 +14,14 @@ from pydantic import RootModel
 
 from fastbff.composition.plan import _unwrap
 from fastbff.composition.plan import classify_render
+from fastbff.composition.plan import prepare_model
 from fastbff.composition.projection import View
 from fastbff.core.definitions import QueryAnnotation
 from fastbff.core.definitions import _without_metadata
 from fastbff.core.inspection import QueryPlan
 from fastbff.core.inspection import describe_plan
 from fastbff.core.query import Query
+from fastbff.core.semantics import infer_links
 from fastbff.core.semantics import typed_columns
 from fastbff.exceptions import QueryRegistrationError
 from fastbff.execution.executor import QueryExecutor
@@ -58,7 +60,9 @@ class Projection[Source: Query, Result]:
         return executor._execute(query, self._view)
 
 
-def project_entry(entry: QueryAnnotation, into: type[BaseModel]) -> QueryAnnotation:
+def project_entry(
+    entry: QueryAnnotation, into: type[BaseModel], candidates: tuple[QueryAnnotation, ...]
+) -> QueryAnnotation:
     """Build a new declaration. Never modify a shared handler or DTO."""
     if not isinstance(into, type) or not issubclass(into, BaseModel) or issubclass(into, RootModel):
         raise QueryRegistrationError('A projection requires a Pydantic object model as its target.')
@@ -71,10 +75,14 @@ def project_entry(entry: QueryAnnotation, into: type[BaseModel]) -> QueryAnnotat
             f'{entry.query_type.__name__} must have a handler returning a raw mapping row or list of mapping rows.'
         )
     columns = typed_columns(row)
+    if candidates and not columns:
+        raise QueryRegistrationError('Relation discovery via loaders requires a TypedDict with declared columns.')
     output: Any = list[into] if many else into
     if type(None) in get_args(_without_metadata(entry.output_type)):
         output = output | None
-    render = classify_render(output)
+    prepare_model(into)
+    inferred = infer_links(into, columns, candidates)
+    render = classify_render(output, inferred=inferred)
     selected = []
     for name, info in into.model_fields.items():
         key = info.validation_alias if info.validation_alias is not None else name

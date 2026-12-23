@@ -254,6 +254,13 @@ class QueryAnnotation:
     def entity_value_type(self) -> Any:
         return self.entity.value_type if self.entity else None
 
+    @property
+    def required_entity_inputs(self) -> list[str]:
+        """Parameters a direct relation cannot supply from the ID collection."""
+        return [
+            name for name, info in self.query_type.model_fields.items() if name != self.ids_field and info.is_required()
+        ]
+
     @cached_property
     def output_adapter(self) -> TypeAdapter[Any]:
         try:

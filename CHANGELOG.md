@@ -33,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `FastBFF.project` creates typed response views over a raw row handler.
   Each view has scoped sync and async providers, plan inspection and
   independent mock stubs.
+- `project(..., via=(Loader,))` discovers one-hop relations from semantic
+  IDs and marks inferred fields in the execution plan.
 - `executor_for` and `sync_executor_for` expose a route's query graph to
   FastAPI and OpenAPI. Add any dynamically fetched queries as explicit
   roots. Existing `mount` and class-based injection still load the full graph.

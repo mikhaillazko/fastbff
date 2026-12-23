@@ -57,11 +57,7 @@ def _check_entity(target: type, queries: Mapping[type, QueryAnnotation]) -> None
             f'Resolve({target.__name__}) targets a query that is not a registered EntityQuery. '
             'Register it before mounting.',
         )
-    required = [
-        name
-        for name, info in registered.query_type.model_fields.items()
-        if name != registered.entity.ids_field and info.is_required()
-    ]
+    required = registered.required_entity_inputs
     if required:
         raise ResolveRegistrationError(
             f'Resolve({target.__name__}) cannot supply required fields {required}. '

@@ -20,6 +20,7 @@ from fastbff.core.compiler import select_queries
 from fastbff.core.definitions import QueryAnnotation
 from fastbff.core.inspection import QueryPlan
 from fastbff.core.inspection import describe_plan
+from fastbff.core.query import EntityQuery
 from fastbff.core.query import Query
 from fastbff.core.reflection import callable_hints
 from fastbff.core.registry import QueryDecorator
@@ -162,34 +163,66 @@ class FastBFF:
 
     @overload
     def project[Q: Query[list[Any]], V: BaseModel](
-        self, source: type[Q], *, into: type[V], include: tuple[type[Query], ...] = ()
+        self,
+        source: type[Q],
+        *,
+        into: type[V],
+        via: tuple[type[EntityQuery], ...] = (),
+        include: tuple[type[Query], ...] = (),
     ) -> Projection[Q, list[V]]: ...
 
     @overload
     def project[Q: Query[list[Any] | None], V: BaseModel](
-        self, source: type[Q], *, into: type[V], include: tuple[type[Query], ...] = ()
+        self,
+        source: type[Q],
+        *,
+        into: type[V],
+        via: tuple[type[EntityQuery], ...] = (),
+        include: tuple[type[Query], ...] = (),
     ) -> Projection[Q, list[V] | None]: ...
 
     @overload
     def project[Q: Query[Row], V: BaseModel](
-        self, source: type[Q], *, into: type[V], include: tuple[type[Query], ...] = ()
+        self,
+        source: type[Q],
+        *,
+        into: type[V],
+        via: tuple[type[EntityQuery], ...] = (),
+        include: tuple[type[Query], ...] = (),
     ) -> Projection[Q, V]: ...
 
     @overload
     def project[Q: Query[Row | None], V: BaseModel](
-        self, source: type[Q], *, into: type[V], include: tuple[type[Query], ...] = ()
+        self,
+        source: type[Q],
+        *,
+        into: type[V],
+        via: tuple[type[EntityQuery], ...] = (),
+        include: tuple[type[Query], ...] = (),
     ) -> Projection[Q, V | None]: ...
 
     def project(
-        self, source: type[Query], *, into: type[BaseModel], include: tuple[type[Query], ...] = ()
+        self,
+        source: type[Query],
+        *,
+        into: type[BaseModel],
+        via: tuple[type[EntityQuery], ...] = (),
+        include: tuple[type[Query], ...] = (),
     ) -> Projection[Any, Any]:
-        """Compile a route-specific output over raw rows. Include dynamic fetch roots explicitly."""
+        """Compile a route-specific response from a raw mapping handler.
+
+        Only the loaders in via participate in semantic ID discovery.
+        Put dynamic fetch roots in include. Explicit Resolve markers
+        take priority and do not need to be listed.
+        """
         from .integrations.fastapi import build_providers
 
         roots = frozenset((source, *include))
-        key = source, into, roots
+        allowed = frozenset(via)
+        key = source, into, roots, allowed
         if key not in self._projections:
-            entry = project_entry(self.get_annotation_by_query_type(source), into)
+            candidates = tuple(self.get_annotation_by_query_type(q) for q in dict.fromkeys(via))
+            entry = project_entry(self.get_annotation_by_query_type(source), into, candidates)
             assert entry.view is not None
             selected = select_queries({**self.query_annotations, source: entry}, roots)
             providers = build_providers(
