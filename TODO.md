@@ -5,6 +5,51 @@ review. Each item has a separate local commit. The entry for each decision
 records the reason, the behavior to expect and how it was checked. Follow
 `git log --oneline -- TODO.md` to see the sequence.
 
+## Projection planning · 2026-12-23
+
+Branch `projection-planning` starts at `master` commit `45a0e44`, which
+includes PR #13. All 194 baseline tests passed on Python 3.12. The plan
+borrows [typed projections](https://orbitalhq.com/docs/querying/writing-queries/)
+and [field lineage](https://orbitalhq.com/docs/querying/observability/)
+from Orbital. Keep the public interface in Python. FastAPI must know the
+selected dependencies before route registration, and Pydantic still owns
+validation. No runtime service search or automatic failover.
+
+Each step gets its own commit with its tests and a decision record here.
+
+- [ ] P1 Explain compiled query graphs without running application code.
+  Show roots, handlers, dependency parameters, relation sources, dynamic
+  boundaries and reverse dependencies. Test cycles and stable snapshots.
+- [ ] P2 Check semantic IDs at compilation. Reject conflicting `NewType`
+  keys in typed rows, including aliases and nested collections. Keep
+  ordinary mappings and existing key normalization working.
+- [ ] P3 Batch compatible sibling relations. Preserve order, duplicates,
+  missing values, error context, cancellation and individual field events.
+  Keep custom resolvers and distinct request contexts independent.
+- [ ] P4 Compile reusable Pydantic projections over one source query.
+  Verify independent FastAPI signatures for summary and detail views,
+  typed sync and async execution, overrides, validation and cache isolation.
+- [ ] P5 Infer one-hop relations from semantic keys and the view's allowed
+  loaders. Require exactly one match. Keep explicit `Resolve` available
+  for ambiguous roles, extra inputs and application-specific behavior.
+- [ ] P6 Correlate actual query, cache and field work in a request profile.
+  Test shared batches, concurrent requests, errors and payload privacy.
+- [ ] P7 Let capable sources do less work. Exercise column selection and
+  filtering, ordering and pagination with SQLAlchemy and SQLite. Protect
+  relation keys and reject unsafe operations on derived fields.
+
+Run focused regressions and the full locked suite as each step lands.
+Finish with lint, formatting, consumer typing, compatibility checks on
+Python 3.12–3.14 and the minimum and current framework stacks, coverage,
+and isolated distribution checks. Keep release and publication separate.
+
+### Projection decisions and evidence
+
+The local experiment compared three user IDs across all ordered pages
+of zero to three teams. Combining owner and reviewer lookups preserved
+the 820 outputs and saved a call on 480 pages. Use call counts for this
+regression. They do not predict production latency.
+
 ## Progress
 
 - [x] A0 Restore the reviewed dependency and handler registration guarantees
