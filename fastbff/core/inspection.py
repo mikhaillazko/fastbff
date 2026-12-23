@@ -131,7 +131,7 @@ def describe_plan(plan: ExecutionPlan, roots: frozenset[type]) -> QueryPlan:
                         names = tuple(field.name for field in group)
                         batches.update((name, names) for name in names)
                 for item in items:
-                    source = item.key(view.columns if view and view.model is model else ())
+                    source = item.source_key(view.columns if view and view.model is model else ())
                     args = model, item.name, source, item.is_collection
                     if isinstance(item, NestedField):
                         fields.append(PlanField(*args, nested=item.model))

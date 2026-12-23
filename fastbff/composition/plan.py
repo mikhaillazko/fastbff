@@ -36,11 +36,13 @@ class Resolve:
 
     Use ``Resolve(FetchUsers)`` for a registered EntityQuery or
     ``Resolve(resolver=fn)`` for a callable accepting ids followed by its
-    dependencies. Pydantic treats this as inert metadata.
+    dependencies. Set ``source='id'`` to read a raw column independently
+    of the field's validation key. Pydantic treats this as inert metadata.
     """
 
     query_type: type | None = None
     resolver: Callable[..., Any] | None = field(default=None, kw_only=True)
+    source: str | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         if (self.query_type is None) == (self.resolver is None):
@@ -49,11 +51,14 @@ class Resolve:
             raise ResolveRegistrationError('Resolve(resolver=...) requires a callable.')
         if self.query_type is not None and not isinstance(self.query_type, type):
             raise ResolveRegistrationError('Resolve(QueryType) requires a query class.')
+        if self.source is not None and (not isinstance(self.source, str) or not self.source):
+            raise ResolveRegistrationError('Resolve source must be a nonempty column name.')
 
     def __repr__(self) -> str:
+        source = f', source={self.source!r}' if self.source is not None else ''
         if self.resolver is not None:
-            return f'Resolve(resolver={getattr(self.resolver, "__name__", repr(self.resolver))})'
-        return f'Resolve({getattr(self.query_type, "__name__", self.query_type)})'
+            return f'Resolve(resolver={getattr(self.resolver, "__name__", repr(self.resolver))}{source})'
+        return f'Resolve({getattr(self.query_type, "__name__", self.query_type)}{source})'
 
 
 def _source_key(name: str, alias: str | None, by_name: bool, columns: Container[str]) -> str:
@@ -73,6 +78,9 @@ class FieldPlan:
     def key(self, row: Container[str]) -> str:
         return _source_key(self.name, self.alias, self.by_name, row)
 
+    def source_key(self, row: Container[str]) -> str:
+        return self.key(row)
+
 
 @dataclass(frozen=True, slots=True)
 class ResolveField(FieldPlan):
@@ -83,6 +91,9 @@ class ResolveField(FieldPlan):
     @property
     def many_keys(self) -> bool:
         return self.is_collection and not self.grouped
+
+    def source_key(self, row: Container[str]) -> str:
+        return self.resolve.source or self.key(row)
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,15 +143,18 @@ def _accepts_names(model: Model) -> bool:
 
 
 def projection_key(model: Model, name: str, columns: Container[str]) -> str | AliasChoices | AliasPath:
-    """Prefer the validation alias. A declared row can supply a legal name fallback."""
+    """Read an explicit source first, then the validation alias or accepted name."""
+    for marker in model.model_fields[name].metadata:
+        if isinstance(marker, Resolve) and marker.source is not None:
+            return marker.source
     alias = _input_alias(model, name)
     if isinstance(alias, (AliasChoices, AliasPath)):
         return alias
     return _source_key(name, alias, _accepts_names(model), columns)
 
 
-def _check_sources(model: Model, fields: tuple[ResolveField | NestedField, ...]) -> None:
-    """A merged value replaces its key before Pydantic reads all the fields."""
+def _check_sources(model: Model, fields: tuple[ResolveField | NestedField, ...]) -> frozenset[str]:
+    """Enforce distinct write destinations and identify inputs private to the renderer."""
     transformed = {field.name for field in fields}
     readers: dict[str, str] = {}
     by_name = _accepts_names(model)
@@ -158,9 +172,14 @@ def _check_sources(model: Model, fields: tuple[ResolveField | NestedField, ...])
             if previous is not None and (previous in transformed or name in transformed):
                 raise ResolveRegistrationError(
                     f'{model.__name__}.{previous} and {model.__name__}.{name} share input {key!r}. '
-                    'Give each resolved field a distinct source key so its value cannot overwrite another field.'
+                    'Use distinct validation keys and Resolve(..., source=...) to read a shared column.'
                 )
             readers[key] = name
+    return frozenset(
+        item.resolve.source
+        for item in fields
+        if isinstance(item, ResolveField) and item.resolve.source is not None and item.resolve.source not in readers
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -169,10 +188,11 @@ class RenderPlan:
     root: Model
     fields: Mapping[Model, tuple[ResolveField | NestedField, ...]]
     groups: Mapping[Model, tuple[FieldGroup, ...]] = field(init=False, repr=False)
+    private_inputs: Mapping[Model, frozenset[str]] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
-        for model, items in self.fields.items():
-            _check_sources(model, items)
+        private = {model: _check_sources(model, items) for model, items in self.fields.items()}
+        object.__setattr__(self, 'private_inputs', MappingProxyType(private))
         groups = {model: _field_groups(items) for model, items in self.fields.items()}
         object.__setattr__(self, 'groups', MappingProxyType(groups))
 

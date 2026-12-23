@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Callable
 from collections.abc import Iterable
+from collections.abc import Iterator
 from collections.abc import Mapping
 from collections.abc import Sequence
 from contextlib import nullcontext
@@ -99,13 +100,18 @@ async def _merge(
         for group in groups:
             columns.update(await columns_for(group))
 
-    for field in all_fields:
-        for row, value in zip(dict_rows, columns[field.name], strict=True):
-            key = field.key(row)
-            if key in row or not field.has_default:
-                row[key] = value
-
-    for i, row in zip(positions, dict_rows, strict=True):
+    for offset, (i, row) in enumerate(zip(positions, dict_rows, strict=True)):
+        # Decide presence and aliases against the original input. Another
+        # field may already have written a value under the same source name.
+        original = row_list[i]
+        for field in all_fields:
+            key = field.key(original)
+            if field.source_key(original) in original or not field.has_default:
+                row[key] = columns[field.name][offset]
+            else:
+                row.pop(key, None)
+        for name in plan.private_inputs[model]:
+            row.pop(name, None)
         row_list[i] = row
     return row_list
 
@@ -120,11 +126,14 @@ def _collect(
     keys: list[Any] = []
     ids: set[Any] = set()
     for row in rows:
-        raw = row.get(field.key(row))
+        source = field.source_key(row)
+        raw = row.get(source)
         if field.many_keys:
             if raw is not None and not _is_key_iterable(raw):
                 raise ResolveError(f'{field.name} requires a collection of relation keys.')
-            # Materialize once so a generator survives both collection and merge.
+            if isinstance(raw, Iterator):
+                # Another relation or a local field may read the same iterator.
+                raw = row[source] = tuple(raw)
             items = [normalize(key) for key in raw if key is not None] if raw is not None else []
             ids.update(items)
             keys.append(items)

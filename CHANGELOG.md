@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Resolve(..., source='id')` lets multiple relations read one source
+  column and keeps its original value available to local fields.
 - Resolve a list of related objects from one key using a list-valued
   entity query or typed resolver. Plans distinguish the number of input
   keys from the output shape. Nested relations batch across groups.

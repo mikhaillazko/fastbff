@@ -43,7 +43,8 @@ class Members(EntityQuery[int, list[Person]]):
 
 
 class Membership(BaseModel):
-    members: Annotated[list[Person], Resolve(Members)]
+    id: int
+    members: Annotated[list[Person], Resolve(Members, source='id')]
 
 
 class Team(BaseModel):

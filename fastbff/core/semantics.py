@@ -129,7 +129,7 @@ def validate_keys(render: RenderPlan, raw_type: Any, queries: Mapping[type, Quer
         seen.add((model, row))
         columns = typed_columns(row)
         for field in render.fields[model]:
-            key = field.key(columns)
+            key = field.source_key(columns)
             if key not in columns:
                 continue
             column = columns[key]

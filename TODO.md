@@ -14,7 +14,7 @@ handlers own authorization and I/O. Use synthetic data for public examples.
 
 - [x] F1 Distinguish a collection returned for one key from a sequence
   of independent lookups. Cover type discovery, nested rows and missing keys.
-- [ ] F2 Let a field read a shared source column without replacing the ID.
+- [x] F2 Let a field read a shared source column without replacing the ID.
   Preserve alias safety, projection selection and SQL column restrictions.
 - [ ] F3 Declare typed calculations over sibling fields and private inputs.
   Compile dependencies, reject cycles and keep validation independent of
@@ -39,6 +39,21 @@ including on Pydantic 2.0.2 and Python 3.14. The minimum AnyIO version
 also attempted an unavailable Trio backend, so the shared test fixture
 selects asyncio, which the executor uses. All 270 tests passed on Python
 3.12. Ruff and the public typing checks passed with the locked tools.
+
+#### F2 · Shared source columns
+
+`Resolve(..., source='id')` reads a literal key from the original mapping.
+The destination is the ordinary Pydantic validation key. A local field
+can expose the same ID. Inputs used only to look up other values are
+removed before validation, including for models that allow extras.
+Keep P9's rejection of overlapping destination aliases and preserve
+defaults based on original input presence. Snapshot one-shot iterators
+when another field can read them.
+
+The 12 new tests cover mixed prebuilt models and rows, validation aliases,
+private columns, key type checks, query plans and SQL projection. A shared
+key is selected once and can still be filtered and ordered. All 282 tests
+passed on locked Python 3.12. Ruff and the consumer typing checks passed.
 
 ## Projection planning · 2026-12-23
 

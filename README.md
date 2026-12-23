@@ -167,12 +167,15 @@ Already constructed DTOs skip relation loading. Keep raw input trees finite.
 
 - `Resolve(FetchUsers)` targets a registered entity query. Its only required
   input can be the ID collection. Keys are normalized to the entity key type
-  before collection and lookup. Use a string validation alias when the raw
-  column has a different name. Each resolved field needs its own input
-  key. To return both a raw ID and the resolved object, supply the ID under
-  two keys, for example `owner_id` and `owner`. Resolution replaces only
-  `owner` in the copy that Pydantic validates. A typed source can use the
-  field name in place of its alias when the model allows name validation.
+  before collection and lookup. By default FastBFF reads the field's
+  validation key and replaces the value in a copy of the row. A typed
+  source can use the field name in place of a string validation alias when
+  the model allows name validation.
+- Use `Resolve(FetchUsers, source='owner_id')` to read a raw column and
+  write the resolved value to the field's own validation key. Several fields
+  can read the same column. Declare `owner_id` on the view to expose it.
+  Otherwise a lookup-only column is removed before validation, even with
+  `extra='allow'`. Each resolved field needs a distinct validation key.
 - A missing scalar key produces `None`. Use an optional field to accept it.
   Collection fields keep order and duplicates, skipping null and absent
   keys. An omitted field with a default keeps that default.
