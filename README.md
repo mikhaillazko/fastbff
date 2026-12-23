@@ -207,6 +207,25 @@ class FilteredTeam(BaseModel):
 The call inside `even_owners` is dynamic. Include `FetchUsers` explicitly
 in the route's provider along with the page query that uses `FilteredTeam`.
 
+### Calculate fields from other values
+
+`Derive(fn)` runs a synchronous calculation once per mapping row. The
+function's named parameters declare its inputs. A parameter matching a
+field name reads that field after relation loading, including a result
+from another calculation. Other parameters read raw columns by name.
+Projections select those columns and remove private inputs before response
+validation. An omitted argument can use a default on the function.
+
+FastBFF orders calculations by dependency and rejects cycles when building
+the provider. A shared intermediate can use `Field(exclude=True)` to stay
+out of the response. `explain()` shows the calculation order and prefixes
+raw inputs with `row.`.
+
+Pydantic validates typed function arguments. The response model's defaults,
+field validators and model validators run afterwards. Use `@computed_field`
+when a property needs the final validated instance. Keep calculations
+short and free of side effects. Put I/O in a query or batch resolver.
+
 ## Project one handler into different responses
 
 Use `bff.project(Source, into=View)` during route setup. A handler that

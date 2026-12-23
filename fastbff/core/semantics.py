@@ -11,6 +11,7 @@ from typing import is_typeddict
 
 from pydantic import BaseModel
 
+from fastbff.composition.derive import Derive
 from fastbff.composition.plan import NestedField
 from fastbff.composition.plan import RenderPlan
 from fastbff.composition.plan import Resolve
@@ -64,7 +65,7 @@ def infer_links(
 
     links: dict[str, type] = {}
     for name, info in model.model_fields.items():
-        if any(isinstance(marker, Resolve) for marker in info.metadata):
+        if any(isinstance(marker, (Resolve, Derive)) for marker in info.metadata):
             continue
         key = projection_key(model, name, columns)
         if not isinstance(key, str) or key not in columns:
@@ -128,6 +129,12 @@ def validate_keys(render: RenderPlan, raw_type: Any, queries: Mapping[type, Quer
             continue
         seen.add((model, row))
         columns = typed_columns(row)
+        for step in render.derivations.get(model, ()):
+            for arg in step.arguments:
+                if arg.sibling is None and arg.required and columns and arg.name not in columns:
+                    raise ResolveRegistrationError(
+                        f'{model.__name__}.{step.target.name} requires missing column {arg.name!r} in {row.__name__}.'
+                    )
         for field in render.fields[model]:
             key = field.source_key(columns)
             if key not in columns:

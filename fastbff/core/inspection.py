@@ -49,6 +49,21 @@ class PlanField:
 
 
 @dataclass(frozen=True, slots=True)
+class PlanDerivation:
+    """A local calculation in execution order, with no callable or input values."""
+
+    model: type
+    field: str
+    function: str
+    parameters: tuple[str, ...]
+    raw_inputs: tuple[str, ...]
+
+    def __str__(self) -> str:
+        args = ', '.join(f'row.{name}' if name in self.raw_inputs else name for name in self.parameters)
+        return f'{self.model.__name__}.{self.field} <- {self.function}({args})'
+
+
+@dataclass(frozen=True, slots=True)
 class PlanQuery:
     query_type: type
     handler: PlanCall
@@ -57,6 +72,7 @@ class PlanQuery:
     view: type | None = None
     columns: tuple[str, ...] = ()
     selection_parameter: str | None = None
+    derivations: tuple[PlanDerivation, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,6 +122,7 @@ class QueryPlan:
             selection = f' [SourceSelection {query.selection_parameter}]' if query.selection_parameter else ''
             lines.append(f'{query.query_type.__name__} -> {query.handler}{view}{selection}')
             lines.extend(f'  {edge}' for edge in query.fields)
+            lines.extend(f'  {step}' for step in query.derivations)
         return '\n'.join(lines)
 
 
@@ -121,6 +138,7 @@ def describe_plan(plan: ExecutionPlan, roots: frozenset[type]) -> QueryPlan:
     queries = []
     for query_type, entry in plan.queries.items():
         fields = []
+        calculations = []
         render = entry.render_target
         view = entry.view
         if render:
@@ -148,6 +166,16 @@ def describe_plan(plan: ExecutionPlan, roots: frozenset[type]) -> QueryPlan:
                                 many_keys=item.many_keys,
                             )
                         )
+                for step in render.derivations.get(model, ()):
+                    calculations.append(
+                        PlanDerivation(
+                            model,
+                            step.target.name,
+                            step.function,
+                            tuple(arg.name for arg in step.arguments),
+                            tuple(arg.name for arg in step.arguments if arg.sibling is None),
+                        )
+                    )
         limit = entry.entity.max_batch_size if entry.entity else None
         queries.append(
             PlanQuery(
@@ -158,6 +186,7 @@ def describe_plan(plan: ExecutionPlan, roots: frozenset[type]) -> QueryPlan:
                 view.model if view else None,
                 view.columns if view else (),
                 entry.selection_param_name,
+                tuple(calculations),
             )
         )
     return QueryPlan(tuple(t for t in plan.queries if t in roots), tuple(queries), plan.parallel)

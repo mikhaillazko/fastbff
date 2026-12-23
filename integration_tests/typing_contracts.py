@@ -11,6 +11,7 @@ from sqlalchemy import Table
 from sqlalchemy import literal
 from sqlalchemy import select
 
+from fastbff import Derive
 from fastbff import EntityQuery
 from fastbff import ExecutionProfile
 from fastbff import FastBFF
@@ -42,9 +43,19 @@ class Members(EntityQuery[int, list[Person]]):
     ids: frozenset[int]
 
 
+def count_members(members: list[Person]) -> int:
+    return len(members)
+
+
 class Membership(BaseModel):
     id: int
     members: Annotated[list[Person], Resolve(Members, source='id')]
+    count: Annotated[int, Derive(count_members)]
+
+
+def check_membership(item: Membership) -> None:
+    assert_type(item.members, list[Person])
+    assert_type(item.count, int)
 
 
 class Team(BaseModel):

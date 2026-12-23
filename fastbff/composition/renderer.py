@@ -12,6 +12,7 @@ from typing import Protocol
 
 from pydantic import BaseModel
 
+from fastbff.composition.derive import capture_inputs
 from fastbff.composition.plan import FieldGroup
 from fastbff.composition.plan import NestedField
 from fastbff.composition.plan import RenderPlan
@@ -64,6 +65,8 @@ async def _merge(
     dict_rows = [dict(row_list[i]) for i in positions]
 
     all_fields = plan.fields[model]
+    steps = plan.derivations.get(model, ())
+    raw_inputs = [capture_inputs(steps, row) for row in dict_rows] if steps else []
     paths: list[Ancestors] = []
     if any(isinstance(field, NestedField) for field in all_fields):
         for i in positions:
@@ -110,6 +113,8 @@ async def _merge(
                 row[key] = columns[field.name][offset]
             else:
                 row.pop(key, None)
+        for step in steps:
+            step.apply(model, raw_inputs[offset], row)
         for name in plan.private_inputs[model]:
             row.pop(name, None)
         row_list[i] = row

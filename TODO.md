@@ -16,7 +16,7 @@ handlers own authorization and I/O. Use synthetic data for public examples.
   of independent lookups. Cover type discovery, nested rows and missing keys.
 - [x] F2 Let a field read a shared source column without replacing the ID.
   Preserve alias safety, projection selection and SQL column restrictions.
-- [ ] F3 Declare typed calculations over sibling fields and private inputs.
+- [x] F3 Declare typed calculations over sibling fields and private inputs.
   Compile dependencies, reject cycles and keep validation independent of
   declaration order.
 - [ ] F4 Exercise the combined design in a FastAPI application. Check the
@@ -54,6 +54,25 @@ The 12 new tests cover mixed prebuilt models and rows, validation aliases,
 private columns, key type checks, query plans and SQL projection. A shared
 key is selected once and can still be filtered and ordered. All 282 tests
 passed on locked Python 3.12. Ruff and the consumer typing checks passed.
+
+#### F3 · Order local calculations by dependency
+
+`Derive(fn)` binds named parameters to siblings or raw columns. Compile
+the signature, a Pydantic argument validator and a topological ordering
+per response model. Reject cycles and asynchronous or ambiguous signatures
+at registration. Keep I/O in the existing query graph. A calculation runs
+once per row after the relation merge and before final model validation.
+For values that require model defaults or validators, use a computed field.
+Expose the ordered steps and their raw inputs through `explain()`.
+
+Capture private inputs before merged values replace aliases. Snapshot
+iterators shared by calculations and relations. A probe that counted
+missing members originally read an exhausted iterator. Both alias and
+explicit source variants now retain all keys. Test invalid calculations,
+retry, defaults, private inputs, nested models and a shared intermediate.
+All 302 locked Python 3.12 tests passed. The 20 calculation cases also
+passed with the minimum dependencies and on Python 3.14. Ruff and the
+public typing checks passed.
 
 ## Projection planning · 2026-12-23
 

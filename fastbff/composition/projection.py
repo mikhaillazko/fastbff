@@ -32,9 +32,10 @@ def derived_fields(output: Any, render: RenderPlan | None) -> frozenset[str]:
     _, model = shape
     names = set()
     if render:
-        for field in render.fields[model]:
-            names.add(field.name)
-            alias = model.model_fields[field.name].serialization_alias
+        names.update(field.name for field in render.fields[model])
+        names.update(step.target.name for step in render.derivations.get(model, ()))
+        for name in tuple(names):
+            alias = model.model_fields[name].serialization_alias
             if alias:
                 names.add(alias)
     computed = model.model_computed_fields

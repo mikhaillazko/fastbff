@@ -27,6 +27,7 @@ Composition
   populated (``Resolve(SomeEntityQuery)`` or ``Resolve(resolver=fn)``). The
   executor batches and merges rows before output validation. Parallel
   field resolution is opt-in.
+- :class:`Derive` — calculate a field from raw inputs or composed siblings.
 - :class:`QueryEvent` and :class:`ResolveEvent` — optional execution metrics.
 - :func:`profile` — correlate those events for one scope and its child tasks.
 
@@ -62,6 +63,7 @@ from fastbff.profiling import ProfileSpan
 from fastbff.profiling import profile
 
 from .app import FastBFF
+from .composition.derive import Derive
 from .composition.plan import Resolve
 from .composition.projection import SourceSelection
 from .projection import Projection
@@ -85,6 +87,7 @@ __all__ = [
     'SyncQueryExecutor',
     # Composition
     'Resolve',
+    'Derive',
     'Projection',
     'SourceSelection',
     'QueryPlan',

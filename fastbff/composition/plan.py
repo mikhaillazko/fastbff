@@ -23,11 +23,16 @@ from pydantic import AliasPath
 from pydantic import BaseModel
 from pydantic import PydanticUndefinedAnnotation
 
+from fastbff.composition.derive import Derivation
+from fastbff.composition.derive import Derive
+from fastbff.composition.derive import order_derivations
+from fastbff.composition.keys import FieldKey
+from fastbff.composition.keys import Model
+from fastbff.composition.keys import accepts_names
+from fastbff.composition.keys import input_alias
 from fastbff.core.query import EntityQuery
 from fastbff.core.reflection import callable_hints
 from fastbff.exceptions import ResolveRegistrationError
-
-type Model = type[BaseModel]
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -61,22 +66,10 @@ class Resolve:
         return f'Resolve({getattr(self.query_type, "__name__", self.query_type)}{source})'
 
 
-def _source_key(name: str, alias: str | None, by_name: bool, columns: Container[str]) -> str:
-    if alias is None or (by_name and alias not in columns and name in columns):
-        return name
-    return alias
-
-
 @dataclass(frozen=True, slots=True)
-class FieldPlan:
-    name: str
-    alias: str | None
+class FieldPlan(FieldKey):
     is_collection: bool
     has_default: bool
-    by_name: bool = field(default=False, kw_only=True)
-
-    def key(self, row: Container[str]) -> str:
-        return _source_key(self.name, self.alias, self.by_name, row)
 
     def source_key(self, row: Container[str]) -> str:
         return self.key(row)
@@ -131,35 +124,27 @@ def _field_groups(fields: tuple[ResolveField | NestedField, ...]) -> tuple[Field
     return tuple(tuple(group) if isinstance(group, list) else group for group in groups)
 
 
-def _input_alias(model: Model, name: str) -> str | AliasChoices | AliasPath | None:
-    if model.model_config.get('validate_by_alias') is False:
-        return None
-    return model.model_fields[name].validation_alias
-
-
-def _accepts_names(model: Model) -> bool:
-    config = model.model_config
-    return bool(config.get('validate_by_name', config.get('populate_by_name')))
-
-
 def projection_key(model: Model, name: str, columns: Container[str]) -> str | AliasChoices | AliasPath:
     """Read an explicit source first, then the validation alias or accepted name."""
     for marker in model.model_fields[name].metadata:
         if isinstance(marker, Resolve) and marker.source is not None:
             return marker.source
-    alias = _input_alias(model, name)
+    alias = input_alias(model, name)
     if isinstance(alias, (AliasChoices, AliasPath)):
         return alias
-    return _source_key(name, alias, _accepts_names(model), columns)
+    return FieldKey(name, alias, by_name=accepts_names(model)).key(columns)
 
 
-def _check_sources(model: Model, fields: tuple[ResolveField | NestedField, ...]) -> frozenset[str]:
+def _check_sources(
+    model: Model, fields: tuple[ResolveField | NestedField, ...], steps: tuple[Derivation, ...]
+) -> frozenset[str]:
     """Enforce distinct write destinations and identify inputs private to the renderer."""
     transformed = {field.name for field in fields}
+    transformed.update(step.target.name for step in steps)
     readers: dict[str, str] = {}
-    by_name = _accepts_names(model)
+    by_name = accepts_names(model)
     for name in model.model_fields:
-        alias = _input_alias(model, name)
+        alias = input_alias(model, name)
         if name in transformed and isinstance(alias, (AliasChoices, AliasPath)):
             raise ResolveRegistrationError(f'{model.__name__}.{name} requires a string validation alias.')
         keys = {name} if by_name or alias is None else set()
@@ -175,11 +160,11 @@ def _check_sources(model: Model, fields: tuple[ResolveField | NestedField, ...])
                     'Use distinct validation keys and Resolve(..., source=...) to read a shared column.'
                 )
             readers[key] = name
-    return frozenset(
-        item.resolve.source
-        for item in fields
-        if isinstance(item, ResolveField) and item.resolve.source is not None and item.resolve.source not in readers
-    )
+    sources = {
+        item.resolve.source for item in fields if isinstance(item, ResolveField) and item.resolve.source is not None
+    }
+    sources.update(arg.name for step in steps for arg in step.arguments if arg.sibling is None)
+    return frozenset(sources.difference(readers))
 
 
 @dataclass(frozen=True, slots=True)
@@ -187,11 +172,14 @@ class RenderPlan:
     kind: str
     root: Model
     fields: Mapping[Model, tuple[ResolveField | NestedField, ...]]
+    derivations: Mapping[Model, tuple[Derivation, ...]] = field(default_factory=lambda: MappingProxyType({}))
     groups: Mapping[Model, tuple[FieldGroup, ...]] = field(init=False, repr=False)
     private_inputs: Mapping[Model, frozenset[str]] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
-        private = {model: _check_sources(model, items) for model, items in self.fields.items()}
+        private = {
+            model: _check_sources(model, items, self.derivations.get(model, ())) for model, items in self.fields.items()
+        }
         object.__setattr__(self, 'private_inputs', MappingProxyType(private))
         groups = {model: _field_groups(items) for model, items in self.fields.items()}
         object.__setattr__(self, 'groups', MappingProxyType(groups))
@@ -259,14 +247,20 @@ def prepare_model(model: Model) -> None:
         raise ResolveRegistrationError(f'Cannot resolve fields of {model.__name__}. {exc}') from exc
 
 
-def _inspect_fields(model: Model, inferred: Mapping[str, type] | None) -> Iterator[ResolveField | NestedField]:
+def _inspect_fields(
+    model: Model, inferred: Mapping[str, type] | None
+) -> Iterator[ResolveField | NestedField | Derivation]:
     prepare_model(model)
     hints = None
-    by_name = _accepts_names(model)
+    by_name = accepts_names(model)
     for name, info in model.model_fields.items():
-        resolves = [marker for marker in info.metadata if isinstance(marker, Resolve)]
-        if len(resolves) > 1:
-            raise ResolveRegistrationError(f'{model.__name__}.{name} has multiple Resolve annotations.')
+        markers = [m for m in info.metadata if isinstance(m, (Resolve, Derive))]
+        if len(markers) > 1:
+            raise ResolveRegistrationError(f'{model.__name__}.{name} requires a single Resolve or Derive annotation.')
+        marker = markers[0] if markers else None
+        if isinstance(marker, Derive):
+            yield Derivation.compile(model, name, marker)
+            continue
         collection, core = _field_target(info.annotation)
         # Older Pydantic 2 releases rebuild validation schemas but may leave
         # strings inside model_fields, e.g. list['Child']. Resolve only those.
@@ -277,9 +271,8 @@ def _inspect_fields(model: Model, inferred: Mapping[str, type] | None) -> Iterat
                 collection, core = _field_target(hints[name])
             except (NameError, KeyError, TypeError) as exc:
                 raise ResolveRegistrationError(f'Cannot resolve {model.__name__}.{name}. {exc}') from exc
-        source = _input_alias(model, name)
+        source = input_alias(model, name)
         alias = source if isinstance(source, str) else None
-        marker = resolves[0] if resolves else None
         if marker is None and inferred and name in inferred:
             marker = Resolve(inferred[name])
         if marker is not None:
@@ -289,7 +282,7 @@ def _inspect_fields(model: Model, inferred: Mapping[str, type] | None) -> Iterat
                 collection,
                 not info.is_required(),
                 marker,
-                inferred=not resolves,
+                inferred=not markers,
                 grouped=collection and _grouped(marker, core),
                 by_name=by_name,
             )
@@ -316,7 +309,7 @@ def model_shape(target: Any) -> tuple[str, Model] | None:
 
 
 def classify_render(target: Any, *, inferred: Mapping[str, type] | None = None) -> RenderPlan | None:
-    """Visit each model once, then retain paths leading to a Resolve field.
+    """Visit each model once, then retain paths leading to Resolve or Derive.
 
     Reverse reachability handles mutually recursive types even when the
     first back edge precedes the only relation in declaration order.
@@ -327,6 +320,7 @@ def classify_render(target: Any, *, inferred: Mapping[str, type] | None = None) 
     kind, target = shape
 
     graph: dict[Model, tuple[ResolveField | NestedField, ...]] = {}
+    derivations: dict[Model, tuple[Derivation, ...]] = {}
     parents: dict[Model, set[Model]] = defaultdict(set)
     needed: set[Model] = set()
     todo: list[Model] = [target]
@@ -334,13 +328,22 @@ def classify_render(target: Any, *, inferred: Mapping[str, type] | None = None) 
         model = todo.pop()
         if model in graph:
             continue
-        graph[model] = tuple(_inspect_fields(model, inferred if model is target else None))
-        for item in graph[model]:
+        fields: list[ResolveField | NestedField] = []
+        steps: list[Derivation] = []
+        for item in _inspect_fields(model, inferred if model is target else None):
+            if isinstance(item, Derivation):
+                steps.append(item)
+                continue
+            fields.append(item)
             if isinstance(item, ResolveField):
                 needed.add(model)
             else:
                 parents[item.model].add(model)
                 todo.append(item.model)
+        graph[model] = tuple(fields)
+        if steps:
+            needed.add(model)
+            derivations[model] = order_derivations(model, steps)
 
     if not needed:
         return None
@@ -349,9 +352,9 @@ def classify_render(target: Any, *, inferred: Mapping[str, type] | None = None) 
         for parent in parents[todo.pop()] - needed:
             needed.add(parent)
             todo.append(parent)
-    fields = {
+    retained = {
         model: tuple(f for f in items if isinstance(f, ResolveField) or f.model in needed)
         for model, items in graph.items()
         if model in needed
     }
-    return RenderPlan(kind, target, MappingProxyType(fields))
+    return RenderPlan(kind, target, MappingProxyType(retained), MappingProxyType(derivations))
