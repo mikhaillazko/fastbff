@@ -125,6 +125,34 @@ def test_scope_includes_only_selected_matches_and_combines_roles(app):
     assert calls == [{10, 20, 99}]
 
 
+def test_inferred_relation_cannot_overwrite_a_local_id_field(app):
+    calls = _register(app)
+
+    class _Overlapping(BaseModel):
+        owner_id: UserId | None
+        owner: _User | None = Field(validation_alias='owner_id')
+
+    with pytest.raises(ResolveRegistrationError, match=r'_Overlapping.owner_id.*_Overlapping.owner.*distinct'):
+        app.project(_Teams, into=_Overlapping, via=(_Users,))
+    assert not calls
+    assert app.project(_Teams, into=_Card, via=(_Users,)).explain().roots == (_Teams,)
+
+
+def test_typed_name_fallback_matches_the_projection_and_plan(app):
+    calls = _register(app)
+
+    class _Alternate(BaseModel, populate_by_name=True):
+        owner_id: _User | None = Field(validation_alias='responsible')
+
+    view = app.project(_Teams, into=_Alternate, via=(_Users,))
+    root = view.explain().queries[-1]
+    assert root.columns == ('owner_id',) and root.fields[0].source == 'owner_id'
+    assert root.fields[0].inferred
+    rows = asyncio.run(view.fetch(view.provider(), _Teams()))
+    assert [row.owner_id for row in rows] == [_User(id=10), None]
+    assert calls == [{10}]
+
+
 def test_zero_and_multiple_matches_are_errors_even_on_nullable_fields(app):
     calls = _register(app)
     for via in [(), (_TeamUsers,), (_Restricted,)]:

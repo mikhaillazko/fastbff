@@ -16,6 +16,7 @@ from fastbff.composition.plan import RenderPlan
 from fastbff.composition.plan import Resolve
 from fastbff.composition.plan import _field_target
 from fastbff.composition.plan import _unwrap
+from fastbff.composition.plan import projection_key
 from fastbff.core.definitions import QueryAnnotation
 from fastbff.exceptions import ResolveRegistrationError
 
@@ -65,7 +66,7 @@ def infer_links(
     for name, info in model.model_fields.items():
         if any(isinstance(marker, Resolve) for marker in info.metadata):
             continue
-        key = info.validation_alias if info.validation_alias is not None else name
+        key = projection_key(model, name, columns)
         if not isinstance(key, str) or key not in columns:
             continue
         many, target = _field_target(info.annotation)

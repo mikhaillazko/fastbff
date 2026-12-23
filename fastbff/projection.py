@@ -15,6 +15,7 @@ from pydantic import RootModel
 from fastbff.composition.plan import _unwrap
 from fastbff.composition.plan import classify_render
 from fastbff.composition.plan import prepare_model
+from fastbff.composition.plan import projection_key
 from fastbff.composition.projection import View
 from fastbff.core.definitions import QueryAnnotation
 from fastbff.core.definitions import _without_metadata
@@ -85,7 +86,7 @@ def project_entry(
     render = classify_render(output, inferred=inferred)
     selected = []
     for name, info in into.model_fields.items():
-        key = info.validation_alias if info.validation_alias is not None else name
+        key = projection_key(into, name, columns)
         if not isinstance(key, str):
             raise QueryRegistrationError(f'{into.__name__}.{name} requires a string validation alias.')
         if columns and key not in columns:

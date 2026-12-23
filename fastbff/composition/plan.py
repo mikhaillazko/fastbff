@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from collections.abc import Callable
+from collections.abc import Container
 from collections.abc import Iterator
 from collections.abc import Mapping
 from collections.abc import Sequence
@@ -17,6 +18,8 @@ from typing import get_args
 from typing import get_origin
 from typing import get_type_hints
 
+from pydantic import AliasChoices
+from pydantic import AliasPath
 from pydantic import BaseModel
 from pydantic import PydanticUndefinedAnnotation
 
@@ -52,15 +55,22 @@ class Resolve:
         return f'Resolve({getattr(self.query_type, "__name__", self.query_type)})'
 
 
+def _source_key(name: str, alias: str | None, by_name: bool, columns: Container[str]) -> str:
+    if alias is None or (by_name and alias not in columns and name in columns):
+        return name
+    return alias
+
+
 @dataclass(frozen=True, slots=True)
 class FieldPlan:
     name: str
     alias: str | None
     is_collection: bool
     has_default: bool
+    by_name: bool = field(default=False, kw_only=True)
 
-    def key(self, row: Mapping[str, Any]) -> str:
-        return self.alias if self.alias is not None and self.alias in row else self.name
+    def key(self, row: Container[str]) -> str:
+        return _source_key(self.name, self.alias, self.by_name, row)
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,6 +114,49 @@ def _field_groups(fields: tuple[ResolveField | NestedField, ...]) -> tuple[Field
     return tuple(tuple(group) if isinstance(group, list) else group for group in groups)
 
 
+def _input_alias(model: Model, name: str) -> str | AliasChoices | AliasPath | None:
+    if model.model_config.get('validate_by_alias') is False:
+        return None
+    return model.model_fields[name].validation_alias
+
+
+def _accepts_names(model: Model) -> bool:
+    config = model.model_config
+    return bool(config.get('validate_by_name', config.get('populate_by_name')))
+
+
+def projection_key(model: Model, name: str, columns: Container[str]) -> str | AliasChoices | AliasPath:
+    """Prefer the validation alias. A declared row can supply a legal name fallback."""
+    alias = _input_alias(model, name)
+    if isinstance(alias, (AliasChoices, AliasPath)):
+        return alias
+    return _source_key(name, alias, _accepts_names(model), columns)
+
+
+def _check_sources(model: Model, fields: tuple[ResolveField | NestedField, ...]) -> None:
+    """A merged value replaces its key before Pydantic reads all the fields."""
+    transformed = {field.name for field in fields}
+    readers: dict[str, str] = {}
+    by_name = _accepts_names(model)
+    for name in model.model_fields:
+        alias = _input_alias(model, name)
+        if name in transformed and isinstance(alias, (AliasChoices, AliasPath)):
+            raise ResolveRegistrationError(f'{model.__name__}.{name} requires a string validation alias.')
+        keys = {name} if by_name or alias is None else set()
+        for choice in alias.choices if isinstance(alias, AliasChoices) else (alias,):
+            key = choice.path[0] if isinstance(choice, AliasPath) else choice
+            if isinstance(key, str):
+                keys.add(key)
+        for key in keys:
+            previous = readers.get(key)
+            if previous is not None and (previous in transformed or name in transformed):
+                raise ResolveRegistrationError(
+                    f'{model.__name__}.{previous} and {model.__name__}.{name} share input {key!r}. '
+                    'Give each resolved field a distinct source key so its value cannot overwrite another field.'
+                )
+            readers[key] = name
+
+
 @dataclass(frozen=True, slots=True)
 class RenderPlan:
     kind: str
@@ -112,6 +165,8 @@ class RenderPlan:
     groups: Mapping[Model, tuple[FieldGroup, ...]] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
+        for model, items in self.fields.items():
+            _check_sources(model, items)
         groups = {model: _field_groups(items) for model, items in self.fields.items()}
         object.__setattr__(self, 'groups', MappingProxyType(groups))
 
@@ -153,6 +208,7 @@ def prepare_model(model: Model) -> None:
 def _inspect_fields(model: Model, inferred: Mapping[str, type] | None) -> Iterator[ResolveField | NestedField]:
     prepare_model(model)
     hints = None
+    by_name = _accepts_names(model)
     for name, info in model.model_fields.items():
         resolves = [marker for marker in info.metadata if isinstance(marker, Resolve)]
         if len(resolves) > 1:
@@ -167,13 +223,16 @@ def _inspect_fields(model: Model, inferred: Mapping[str, type] | None) -> Iterat
                 collection, core = _field_target(hints[name])
             except (NameError, KeyError, TypeError) as exc:
                 raise ResolveRegistrationError(f'Cannot resolve {model.__name__}.{name}. {exc}') from exc
-        alias = info.validation_alias if isinstance(info.validation_alias, str) else None
+        source = _input_alias(model, name)
+        alias = source if isinstance(source, str) else None
         if resolves:
-            yield ResolveField(name, alias, collection, not info.is_required(), resolves[0])
+            yield ResolveField(name, alias, collection, not info.is_required(), resolves[0], by_name=by_name)
         elif inferred and name in inferred:
-            yield ResolveField(name, alias, collection, not info.is_required(), Resolve(inferred[name]), inferred=True)
+            yield ResolveField(
+                name, alias, collection, not info.is_required(), Resolve(inferred[name]), inferred=True, by_name=by_name
+            )
         elif isinstance(core, type) and issubclass(core, BaseModel):
-            yield NestedField(name, alias, collection, not info.is_required(), core)
+            yield NestedField(name, alias, collection, not info.is_required(), core, by_name=by_name)
 
 
 def model_shape(target: Any) -> tuple[str, Model] | None:

@@ -53,6 +53,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Reject conflicting input aliases at compilation when a relation would
+  replace another field's value before validation.
 - Preserve FastAPI dependency markers, security scopes and concurrency
   limits. Propagate `bind` to mounted hosts and preserve explicit overrides.
 - Handle recursive DTOs, generic output models, aliases, duplicate IDs

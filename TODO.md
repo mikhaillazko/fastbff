@@ -38,7 +38,7 @@ Each step gets its own commit with its tests and a decision record here.
   filtering, ordering and pagination with SQLAlchemy and SQLite. Protect
   relation keys and reject unsafe operations on derived fields.
 - [x] P8 Preserve per-field minimum lengths when planning sibling batches.
-- [ ] P9 Prevent conflicting writes to one raw column during relation loading.
+- [x] P9 Prevent conflicting writes to one raw column during relation loading.
 
 Run focused regressions and the full locked suite as each step lands.
 Finish with lint, formatting, consumer typing, compatibility checks on
@@ -166,6 +166,23 @@ the roles were pooled. Keep loaders with a declared minimum or maximum
 length out of shared batches. The regression now fails validation on
 the first role before invoking the loader. All 256 tests passed on
 Python 3.12. All 14 batching tests passed on the minimum stack.
+
+#### P9 · Protect validation aliases
+
+The combined review reproduced two resolvers reading the same alias.
+The second value replaced the first before validation, so both output
+fields held that value. A local ID and its resolved object could collide
+in the same way. Reject conflicting readers during compilation when
+one field replaces the raw key. Keep two local readers legal. Require
+a string alias for a transformed field. Supply separate keys when a
+view needs both an ID and its resolved value.
+
+Use Pydantic's name-validation setting for fallback. This prevents a
+missing alias from silently taking another field's input. Typed source
+selection, inference, rendering and plan inspection agree on the key.
+Verified conflicts, missing aliases, local fields, nested models and
+name fallback. All 264 tests passed on Python 3.12. All 25 focused
+checks passed on the minimum stack.
 
 ## Progress
 

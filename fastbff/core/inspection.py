@@ -120,6 +120,7 @@ def describe_plan(plan: ExecutionPlan, roots: frozenset[type]) -> QueryPlan:
     for query_type, entry in plan.queries.items():
         fields = []
         render = entry.render_target
+        view = entry.view
         if render:
             for model, items in render.fields.items():
                 batches = {}
@@ -128,7 +129,8 @@ def describe_plan(plan: ExecutionPlan, roots: frozenset[type]) -> QueryPlan:
                         names = tuple(field.name for field in group)
                         batches.update((name, names) for name in names)
                 for item in items:
-                    args = model, item.name, item.alias or item.name, item.is_collection
+                    source = item.key(view.columns if view and view.model is model else ())
+                    args = model, item.name, source, item.is_collection
                     if isinstance(item, NestedField):
                         fields.append(PlanField(*args, nested=item.model))
                     else:
@@ -144,7 +146,6 @@ def describe_plan(plan: ExecutionPlan, roots: frozenset[type]) -> QueryPlan:
                             )
                         )
         limit = entry.entity.max_batch_size if entry.entity else None
-        view = entry.view
         queries.append(
             PlanQuery(
                 query_type,
