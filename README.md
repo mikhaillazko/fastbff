@@ -123,6 +123,10 @@ according to the handler's parameters.
 | Needs only dependencies or takes no parameters | `@bff.queries(FetchTeams)` |
 | Loads entities by ID | `@bff.queries` with an `EntityQuery[K, V]` parameter |
 
+The same rules apply to `@router.queries`. Omitting both the query
+parameter and the explicit query type raises `QueryRegistrationError`
+at registration time.
+
 Register handlers directly on the app or collect them in a `QueryRouter`.
 `include_router` checks the whole bundle before adding any handler. A
 duplicate query or function fails registration. Declare types and
@@ -348,6 +352,10 @@ handlers and resolvers. FastAPI controls dependency caching, `Security`
 scopes, overrides and teardown. A parameter typed `QueryExecutor`
 receives the current executor. Use an async handler for nested fetches.
 
+FastAPI resolves each `Depends(factory, use_cache=False)` parameter
+separately when it injects the executor. Subsequent `fetch()` calls on
+that executor reuse the values it received.
+
 - `api.dependency_overrides[factory] = replacement` works for both styles.
   To replace a specific executor, use the callable returned by
   `bff.executor_for(...)` as the key.
@@ -356,8 +364,9 @@ receives the current executor. Use an async handler for nested fetches.
   `Service` as the key. For a separate factory, bind the factory itself.
 - `bff.dependency_overrides` implements FastAPI's
   `dependency_overrides_provider` interface. `mount` copies these entries
-  into the host's existing dictionary. Direct dictionary edits require
-  another mount. Explicit executor overrides survive finalization.
+  into the host's existing dictionary, replacing matching keys and
+  preserving unrelated entries. Direct edits to the FastBFF dictionary
+  require another mount. Explicit executor overrides survive finalization.
 
 FastAPI versions that support [lifespan dependencies](https://fastapi.tiangolo.com/advanced/lifespan/)
 can create an application pool once with `Depends(get_pool, scope='lifespan')`.

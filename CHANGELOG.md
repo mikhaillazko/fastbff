@@ -57,12 +57,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replace another field's value before validation.
 - Preserve FastAPI dependency markers, security scopes and concurrency
   limits. Propagate `bind` to mounted hosts and preserve explicit overrides.
+- Keep each provider's registrations and dependency graph together.
+  Remount each host to pick up newly registered handlers.
 - Handle recursive DTOs, generic output models, aliases, duplicate IDs
   and missing rows without attaching execution state to application models.
 - Separate typed cache identities, isolate waiter cancellation and
   reserve overlapping ID batches without holding locks around handlers.
 - Join cancelled siblings and active sync workers before dependency cleanup.
-  Reject invalid handlers and router merges before publishing a new plan.
+- Reject invalid handlers and router merges before publishing a new plan.
+  Handlers without a query parameter must declare the query type in the
+  decorator.
 
 ### Deprecated
 
