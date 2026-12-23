@@ -7,33 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
-### Changed
-
-- Sibling fields using the same ID-only entity query share a lookup.
-  Collections with declared length bounds keep per-field validation.
-  Set `batch_fields = False` on the loader to preserve separate calls.
-- `EntityQuery.max_batch_size` can bound backend requests for missing IDs.
-- **Sibling relations run sequentially by default.** Choose
-  `FastBFF(parallel=True)` only when all dependencies used concurrently
-  support it. Sync workers have separate capacity and no thread affinity.
-- All query results undergo Pydantic output validation before caching.
-  Annotate raw DTO rows with a mapping or `TypedDict`. Invalid scalar,
-  entity and collection results can now raise `ValidationError`.
-- An entity handler must take its query and declare a compatible ID
-  collection. Resolve targets must be constructible from their IDs.
-  Iterable entity inputs are materialized during validation.
-- The minimum Pydantic version is 2.0.2. FastAPI 0.100 remains supported.
-  The development lock uses FastAPI 0.168.4.
+## [0.4.0] - 2026-12-24
 
 ### Added
 
-- `Derive(fn)` computes fields from named siblings and private raw inputs
-  after relation loading. Plans expose dependencies and reject cycles.
-- `Resolve(..., source='id')` lets multiple relations read one source
-  column and keeps its original value available to local fields.
-- Resolve a list of related objects from one key using a list-valued
-  entity query or typed resolver. Plans distinguish the number of input
-  keys from the output shape. Nested relations batch across groups.
+- `Resolve(..., source='id')` lets several fields read the same raw column
+  while keeping the original ID available on the response. Columns used
+  only for lookups stay private.
+- A list-valued entity query or typed resolver can load a whole group from
+  one key. A missing group or null key produces `[]`. Nested relations batch
+  across groups and preserve group boundaries.
+- `Derive(fn)` calculates a field from named siblings and private raw inputs
+  after relation loading. FastBFF orders calculations by dependency and
+  rejects cycles when building the provider.
+- `explain()` shows source columns, whether a relation reads one key or many,
+  and the order and inputs of field calculations.
+
+## [0.3.0] - 2026-12-24
+
+This release introduces **breaking changes** to the executor and relation
+APIs. See the [migration guide](docs/migration/0.2-to-0.3.md).
+
+### Added
+
+- **Async-native `QueryExecutor`.** Async endpoints use
+  `await query_executor.fetch(query)`. Async handlers run directly on the
+  event loop and sync handlers run in AnyIO workers.
+- **`SyncQueryExecutor`** bridges sync endpoints to the event loop. Inject
+  `Annotated[SyncQueryExecutor, Depends(SyncQueryExecutor)]` and call
+  `sync_query_executor.fetch(query)`.
+- **`Resolve`** replaces validator-driven transformers. Use
+  `Annotated[T, Resolve(SomeEntityQuery)]` or `Resolve(resolver=fn)` to
+  declare a relation. The executor batches and merges rows before model
+  validation. FastBFF discovers resolver dependencies from response models.
+- **`EntityQuery[K, V]`** opts into entity-level caching. A plain
+  `Query[dict[K, V]]` gets call-level caching only. Concurrent identical
+  calls share in-flight work.
 - `FastBFF.explain()` exposes immutable query plans with JSON export and
   reverse dependency lookup.
 - Provider compilation detects conflicting `NewType` IDs on typed raw
@@ -58,6 +67,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   SQLAlchemy `select_page` helper selects the required columns and applies
   local filters, ordering and pagination before relation loading.
 
+### Changed
+
+- `QueryCache` uses a single async implementation on the event loop.
+- Sibling fields using the same ID-only entity query share a lookup.
+  Collections with declared length bounds keep per-field validation.
+  Set `batch_fields = False` on the loader to preserve separate calls.
+- `EntityQuery.max_batch_size` can bound backend requests for missing IDs.
+- **Sibling relations run sequentially by default.** Choose
+  `FastBFF(parallel=True)` only when all dependencies used concurrently
+  support it. Sync workers have separate capacity and no thread affinity.
+- All query results undergo Pydantic output validation before caching.
+  Annotate raw DTO rows with a mapping or `TypedDict`. Invalid scalar,
+  entity and collection results can now raise `ValidationError`.
+- An entity handler must take its query and declare a compatible ID
+  collection. Resolve targets must be constructible from their IDs.
+  Iterable entity inputs are materialized during validation.
+- The minimum Pydantic version is 2.0.2. FastAPI 0.100 remains supported.
+  The development lock uses FastAPI 0.168.4.
+
 ### Fixed
 
 - Reject conflicting input aliases at compilation when a relation would
@@ -80,41 +108,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The SQLAlchemy converter's `return_type` argument still returns
   dictionaries and emits `DeprecationWarning`. Omit it for dictionaries
   or pass `row_type=` for validated raw rows.
-
-## [0.3.0] - 2026-07-13
-
-Ground-up rework of the executor core and composition model (ADR 0002). This is
-a **breaking** release; see `docs/migration/0.2-to-0.3.md`.
-
-### Added
-
-- **Async-native `QueryExecutor`.** `QueryExecutor.fetch` is now a coroutine.
-  Async endpoints `await query_executor.fetch(query)`. Async handlers run
-  directly on the event loop; sync handlers are offloaded to one anyio worker
-  thread. Async composition never exhausts the worker-thread pool.
-- **`SyncQueryExecutor`** — a sync facade for sync endpoints. Inject
-  `Annotated[SyncQueryExecutor, Depends(SyncQueryExecutor)]` and call
-  `sync_query_executor.fetch(query)`; it bridges onto the loop.
-- **`Resolve` field annotation** replaces validator-driven transformers.
-  `Annotated[T, Resolve(SomeEntityQuery)]` or `Annotated[T, Resolve(resolver=fn)]`
-  declares how a relation field is populated. Composition runs as an explicit
-  plan → concurrent-fetch → merge pipeline owned by the executor, so
-  `model_validate` is context-free and DTOs are testable as plain models.
-  Independent fields fetch concurrently (`asyncio.gather`); nested models
-  resolve depth-first, one bulk fetch per field per level.
-- **`EntityQuery[K, V]`** makes entity-level caching an explicit opt-in. A plain
-  `Query[dict[K, V]]` now gets call-level caching only.
-- **In-flight de-duplication.** Concurrent identical `fetch`es share one
-  `asyncio.Future`; a backend query runs at most once per key per request.
-- Resolvers are discovered automatically from the `Resolve` fields of a query's
-  response model — their `Depends(...)` params join the DI union with no extra
-  decorator.
-
-### Changed
-
-- `QueryCache` is a single async implementation; the sync/async twin methods and
-  the thread lock are gone (the cache is only touched on the loop).
-- `SqlalchemyConverter` docs updated for the render pipeline; behaviour unchanged.
 
 ### Removed
 
@@ -186,5 +179,7 @@ a **breaking** release; see `docs/migration/0.2-to-0.3.md`.
 
 - Initial public release.
 
+[0.4.0]: https://github.com/mikhaillazko/fastbff/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/mikhaillazko/fastbff/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/mikhaillazko/fastbff/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/mikhaillazko/fastbff/releases/tag/v0.1.0
