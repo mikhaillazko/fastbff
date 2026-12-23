@@ -310,7 +310,8 @@ def test_bind_override_reaches_resolver_through_mount(bind_after_mount: bool) ->
         app.bind(_Greeter, lambda: _StubGreeter())
 
     # Act
-    response = TestClient(fastapi_app).get('/names')
+    with TestClient(fastapi_app) as client:
+        response = client.get('/names')
 
     # Assert — the stub, not the concrete _Greeter, resolved the field.
     assert response.status_code == 200

@@ -210,3 +210,32 @@ def test_yield_scopes_keep_distinct_values_and_cleanup_boundaries() -> None:
     assert response.status_code == 200
     assert response.text == '[1, 2]'
     assert events == ['open:1', 'open:2', 'handler', 'close:1', 'body', 'close:2']
+
+
+def test_default_style_depends_and_duplicate_declarations():
+    from fastbff import QueryRegistrationError
+
+    class _Q(Query[int]):
+        pass
+
+    def dep():
+        return 8
+
+    marker = Depends(dep)
+    app = FastBFF()
+
+    @app.queries(_Q)
+    def fetch(n: int = marker) -> int:
+        return n
+
+    with _client(app, _Q()) as client:
+        assert client.get('/').json() == 8
+
+    other = FastBFF()
+
+    @other.queries(_Q)
+    def bad(n: Annotated[int, marker] = marker) -> int:
+        return n
+
+    with pytest.raises(QueryRegistrationError, match='Multiple'):
+        other.finalize()

@@ -6,21 +6,23 @@ green.
 
 ## Design principles
 
-Before changing the public surface, skim [`CLAUDE.md`](CLAUDE.md) — it captures
-the three rules the API is held to:
+Before changing the public API, read the [design principles](AGENTS.md#design-principles)
+and [architecture overview](AGENTS.md#architecture).
 
-1. **Simplicity in DX.** Judge every feature by what the end developer has to
-   write. Move work into the framework rather than asking the user to spell it
-   out.
-2. **Typing everywhere, no `# type: ignore`.** The public surface and the
-   examples must type-check cleanly without ignores or casts. If an idiom needs
-   `# type: ignore`, that's a signal the design is wrong — change the API.
-3. **Annotation + reflection over duplicated declaration.** When a fact is
-   already in a type annotation, recover it with `typing.get_type_hints` /
-   `get_args` / `get_origin` instead of asking the user to declare it twice.
+## Shared agent instructions
 
-`CLAUDE.md` also has an architecture tour (composition root, the two cache
-layers, the anyio async bridge) worth reading before touching the executor.
+Edit [AGENTS.md](AGENTS.md) for both Codex and Claude Code.
+`CLAUDE.md` is a relative symlink to that file. Keep each project skill in
+`.claude/skills/<name>/SKILL.md`. The `.agents/skills` symlink exposes the
+same directory to Codex.
+
+| Workflow | Codex | Claude Code |
+| --- | --- | --- |
+| [Pull requests](.claude/skills/fastbff-pr/SKILL.md) | `$fastbff-pr` | `/fastbff-pr` |
+| [Releases](.claude/skills/fastbff-release/SKILL.md) | `$fastbff-release` | `/fastbff-release` |
+
+If Git checks out links as plain files, enable symlinks for automatic
+discovery or point the tool directly at `AGENTS.md` and the skill files above.
 
 ## Prerequisites
 
@@ -39,7 +41,7 @@ uv run pre-commit install   # optional: run the checks on every commit
 
 ## Running the checks
 
-CI runs exactly what `pre-commit` runs, so the fastest way to match CI is:
+Run the local formatting, lint and type hooks with
 
 ```bash
 uv run pre-commit run --all-files
@@ -49,20 +51,23 @@ Or run each tool directly:
 
 ```bash
 uv run pytest                                    # full suite (unit + integration)
-uv run pytest fastbff/router_test.py             # one module
-uv run pytest fastbff/router_test.py::test_name  # one test
+uv run pytest fastbff/core/registry_test.py
+uv run pytest fastbff/core/registry_test.py::test_query_type_registered_in_app
 uv run pytest --cov=fastbff --cov-report=term-missing  # with coverage
 
 uv run ruff check . --fix     # lint + autofix
 uv run ruff format .          # format
-uv run ty check fastbff       # type check (the package only, not tests)
+uv run ty check               # package and consumer type contracts
 ```
 
 Coverage has a floor (`fail_under` in `pyproject.toml`); new code should not
 drop total coverage below it. Ratchet the floor up when you meaningfully raise
 coverage.
 
-The CI matrix runs Python **3.12, 3.13, and 3.14**.
+The locked CI matrix runs Python **3.12, 3.13, and 3.14**. Two further
+jobs install the minimum and latest compatible framework stacks without
+the development lock. Use feature checks for tests specific to a newer
+FastAPI. See [the work log](TODO.md) for the tested combinations.
 
 ## Test layout and conventions
 
@@ -70,11 +75,13 @@ The CI matrix runs Python **3.12, 3.13, and 3.14**.
 (configured in `pyproject.toml`):
 
 - **Unit tests** are colocated with the module they exercise
-  (`fastbff/router.py` → `fastbff/router_test.py`).
+  (`fastbff/core/registry.py` → `fastbff/core/registry_test.py`).
 - **Integration tests** live in `integration_tests/` and assemble a real
   fastbff app on FastAPI + SQLAlchemy + SQLite. `integration_tests/sample_app.py`
   is the shared fixture; tests drive it through `TestClient`.
-- Sdist/wheel builds exclude `**/*_test.py`.
+- `integration_tests/typing_contracts.py` uses `assert_type` to protect
+  application-facing types. `integration_tests/readme_test.py` runs the
+  quickstart. Sdist and wheel builds exclude `**/*_test.py`.
 
 Follow the existing test style:
 
@@ -93,10 +100,8 @@ Follow the existing test style:
 - **single-quote** string formatting.
 - line length 120 (`E501` is ignored, but keep lines reasonable).
 
-`ty` runs in `warn` mode for a few rules that conflict with Pydantic/FastAPI
-runtime dynamism (`unresolved-attribute`, `invalid-return-type`,
-`invalid-type-form`, `invalid-method-override`). Don't tighten those without
-checking what breaks.
+Keep static checks enabled for the library and the consumer type
+contracts. Confine runtime signature generation to the FastAPI adapter.
 
 ## Commits and pull requests
 

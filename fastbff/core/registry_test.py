@@ -149,10 +149,65 @@ def test_router_raises_on_duplicate_query_function(query_router) -> None:
 
 
 def test_async_query_handler_registers(query_router) -> None:
-    """`async def` handlers register fine — they are bridged at fetch time via afetch."""
+    """`async def` handlers register fine — the executor awaits them at fetch time."""
 
     @query_router.queries
     async def fetch_plain(query_args: _FetchPlainQuery) -> _PlainResult:
         return _PlainResult(value=query_args.key)
 
-    assert fetch_plain in query_router._query_func_annotations_registry
+    assert query_router.query_annotations[_FetchPlainQuery].original_func is fetch_plain
+
+
+def test_rejected_handler_does_not_change_dependencies_or_provider(app):
+    from inspect import signature
+
+    @app.queries(_FetchAllEntities)
+    def fetch_all() -> list[_Entity]:
+        return []
+
+    provider = app.finalize()
+    assert not signature(provider).parameters
+
+    def value() -> str:
+        return 'v'
+
+    def conflict(dep: Annotated[str, Depends(value)]) -> list[_Entity]:
+        return [_Entity(dep)]
+
+    with pytest.raises(QueryRegistrationError, match='query type'):
+        app.queries(_FetchAllEntities)(conflict)
+
+    assert app.finalize() is provider
+    assert len(app.query_annotations) == 1
+
+    class Other(Query[list[_Entity]]):
+        pass
+
+    app.queries(Other)(conflict)
+    assert len(signature(app.finalize()).parameters) == 1
+
+
+def test_rejected_router_merge_is_atomic_even_when_last_item_conflicts(app, query_router):
+    @app.queries(_FetchAllEntities)
+    def original() -> list[_Entity]:
+        return []
+
+    @query_router.queries
+    def fresh(q: _FetchPlainQuery) -> _PlainResult:
+        return _PlainResult(q.key)
+
+    @query_router.queries(_FetchAllEntities)
+    def conflict() -> list[_Entity]:
+        return []
+
+    view = app.query_annotations
+    provider = app.finalize()
+    with pytest.raises(QueryRegistrationError, match='query type'):
+        app.include_router(query_router)
+    assert list(view) == [_FetchAllEntities]
+    assert app.finalize() is provider
+
+    # Direct registration through the app router must also invalidate the provider.
+    app.router.queries(fresh)
+    assert _FetchPlainQuery in view
+    assert app.finalize() is not provider

@@ -601,3 +601,35 @@ def test_fetch_unregistered_query_raises(query_executor) -> None:
 
     with pytest.raises(QueryNotRegisteredError):
         asyncio.run(scenario())
+
+
+def test_repeated_cancellation_joins_a_running_worker(app):
+    import threading
+
+    started = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+
+    @app.queries
+    def handler(q: _FetchPlainQuery) -> _PlainResult:
+        started.set()
+        assert release.wait(3)
+        finished.set()
+        return _PlainResult(value=q.key)
+
+    async def scenario():
+        executor = app.finalize()()
+        work = asyncio.create_task(executor.fetch(_FetchPlainQuery(key='test')))
+        async with asyncio.timeout(3):
+            while not started.is_set():
+                await asyncio.sleep(0.001)
+            for _ in range(2):
+                work.cancel()
+                await asyncio.sleep(0)
+                assert not work.done()
+            release.set()
+            with pytest.raises(asyncio.CancelledError):
+                await work
+        assert finished.is_set()
+
+    asyncio.run(scenario())

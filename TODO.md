@@ -1,102 +1,433 @@
-# TODO — release-readiness review
+# Architecture work log
 
-Goal: ship `fastbff` in a state where a developer who has never seen it can
-adopt it without footguns. North star is **simple to use, hard to misuse**.
+Use this file to track the implementation of the December 2026 architecture
+review. Each item has a separate local commit. The entry for each decision
+records the reason, the behavior to expect and how it was checked. Follow
+`git log --oneline -- TODO.md` to see the sequence.
 
-Items are ordered by user-impact, not implementation cost. Each one calls out
-the file/symbol to touch so the next contributor can start without a re-review.
+## Progress
 
-Completed items have been removed; check `git log` for the fix details.
+- [x] A0 Restore the reviewed dependency and handler registration guarantees
+- [x] A1 Prevent synchronous worker pool starvation
+- [x] A2 Define resource ownership and make parallel resolution explicit
+- [x] A3 Preserve cache identity and add custom keys
+- [x] A4 Validate every query output separately from relation resolution
+- [x] A5 Give SQLAlchemy callers truthful raw row types
+- [x] A6 Keep entity keys consistent from planning through merge
+- [x] A7 Isolate cancellations and detect recursive cache waits
+- [x] A8 Reserve in-flight entities without holding locks across handlers
+- [x] A9 Join sibling resolvers on errors and cancellation
+- [x] A10 Make handler and router registration atomic
+- [x] A11 Compile recursive response models without mutating DTO classes
+- [x] A12a Capture concrete output types at generic specialization
+- [x] A12 Freeze the execution plan and isolate the FastAPI adapter
+- [x] A13 Scope dependency providers to endpoint queries
+- [x] A14 Add strict mocks and reset semantics
+- [x] A15 Add execution diagnostics and tracing hooks
+- [x] A16 Organize internal modules and preserve public imports
+- [x] A17 Exercise large batches, deep graphs and cache properties
+- [x] A18a Preserve recursive fields on the oldest FastAPI combination
+- [x] A18b Exercise new FastAPI dependency lifetimes and concurrency
+- [x] A18 Verify FastAPI compatibility and expand CI coverage
+- [x] A18c Close database and HTTP test resources on every path
+- [x] A3b Separate declared fields from extras in cache identity
+- [x] A6b Make entity ID inputs reusable and validate their shape
+- [x] A4b Accept typed rows and constraints nested inside output containers
+- [x] A12b Verify output types involving generic Pydantic response models
+- [x] A9b Handle decorated asynchronous calls and malformed resolver results
+- [x] A19a Keep the public type contracts under continuous checks
+- [x] A5b Accept multi-column SQLAlchemy 2.1 selects in typed callers
+- [x] A19 Update the public guide and verify distributions
+- [x] A19b Check the installed wheel and current SQLAlchemy typing in CI
+- [x] A20 Fix the locked dependency audit on PR #13
 
----
+## Decisions and evidence
 
-## P0 — credibility blockers (a new user gives up in 30 seconds)
+### Starting point · 2026-12-23
 
-Async handlers (was #1, "silent corruption") shipped in 0.2.0 and were then
-reworked in **0.3.0** into an async-native core with an explicit `Resolve`
-render pipeline (ADR 0002; `docs/adr/0002-async-core-and-resolve-phase.md`).
-The old inter-query-concurrency follow-up is closed — independent `Resolve`
-fields now fetch concurrently via `asyncio.gather` in `fastbff/resolve.py`.
+The checkout moved from the reviewed revision `bfc437a` to `master` at
+`89a10f4`. Work starts on `architecture-hardening` from the latter so the
+newer workflow changes survive. Port only the relevant registration and DI
+fixes from the review baseline. Keep changes local and leave release tagging
+and publishing to the maintainer.
 
-### 2. DI integration — correctness fixes complete; endpoint scoping remains optional
+On the original lockfile, Python 3.12.13 and FastAPI 0.139.0 passed 69 tests.
+The reviewed branch used FastAPI 0.141.1. The newest stable version found
+on PyPI was [0.168.4](https://github.com/fastapi/fastapi/releases/tag/0.168.4).
+Use separate environments for the compatibility checks. Keep the public
+query, executor, router and Resolve abstractions. Preserve FastAPI ownership
+of request injection, dependency caching and teardown.
 
-The injection plumbing used to hand-edit Python's introspection metadata
-in two places to make `Depends(...)` work the way we want. See
-`docs/adr/0001-di-rework.md` for the full options analysis.
+### A0 · Restore the review baseline
 
-Sites:
+Ported the implementation and regression tests from `1416a43` and `bfc437a`.
+Every dependency occurrence retains its FastAPI metadata. Explicit overrides
+survive provider rebuilds, binds reach mounted hosts, and old providers keep
+their registry snapshot. A handler with no query declaration fails at
+registration. FastAPI 0.139.0 and 0.168.4 each passed all 93 tests on Python
+3.12. Both warned about Starlette's transition from httpx to httpx2.
 
-- ~~`QueryExecutor.__signature__ = Signature(parameters=[])`~~ —
-  **resolved**. `QueryExecutor.__init__` is now
-  parameterless, so `inspect.signature(QueryExecutor)` is naturally
-  empty; no `__init__` params leak in when an endpoint declares
-  `Depends(QueryExecutor)`. Populated executors are built via
-  `QueryExecutor.create(...)`. Guarded by
-  `test_executors_have_empty_signature`.
-- `fastbff/di.py:build_provide_query_executor` (and the sync facade provider) —
-  `provide_query_executor.__signature__ = Signature(parameters=...)`.
-  Synthesises a function signature listing the union of every
-  registered handler's deps so FastAPI resolves them all at once.
-  Kept deliberately: assigning `__signature__` is PEP 362, the
-  standard way to give a generated callable a programmatic signature
-  (Pydantic does the same for model `__init__`). `inspect.signature`
-  — the only thing FastAPI reads — honors it by spec, so this is not
-  coupling to FastAPI internals.
+### A1 · Sync worker capacity
 
-Each dependency occurrence now retains its original declaration; FastAPI owns
-caching, implicit factories, security scopes, and yield lifetimes. Regression
-tests live in `fastbff/di_test.py`. ADR 0001 records the accepted decision and a
-review of FastAPI 0.143.0's injection implementation.
+Sync handlers and resolvers share a separate AnyIO capacity limiter with
+40 tokens per event loop. This bounds additional work across requests even
+when synchronous endpoints hold all default worker slots. It does not pin
+resources to a thread. A real ASGI request with a single default worker
+now finishes without increasing that limit. All 94 locked tests passed.
 
-**Remaining options** (none required for the signature-generation concern):
+### A2 · Resource ownership
 
-- **Per-endpoint scoping** (revised ADR Option D). Prototype a direct provider
-  such as `Depends(app.executor_for(Q1, Q2))` with explicit query roots. Compare
-  dependency isolation, request cost, and OpenAPI output before committing.
-- **Own the DI graph** (ADR Option C). Defer unless a concrete non-HTTP use case
-  justifies owning dependency caching, request injection, and resource lifetimes.
+Resolve siblings and nested batches run sequentially by default. Opt into
+`FastBFF(parallel=True)` or `QueryExecutor.create(..., parallel=True)` for
+independent resources. Batching still collects a whole page at a time.
+Callers creating their own concurrent fetch tasks must provide safe
+dependencies too. This avoids trying to infer resource safety from types
+or locking across arbitrary user code. The shared-session and one-worker
+review probes passed. The 96 locked tests include an opt-in rendezvous
+and verification of session reuse and cleanup.
 
----
+### A3 · Cache identity
 
-## P1 — silent footguns
+Normalize the query's concrete type, field values and extras directly.
+Nested Pydantic exclusions, serializers and dataclass conversion can lose
+information, so the cache reads fields recursively and tags runtime types.
+A custom `Query.cache_key()` stays namespaced by query type. For entity
+queries it identifies the bucket and should omit ids. Include every relevant
+discriminator. Recursive or unsupported keys raise `CacheKeyError`.
+All 100 locked tests passed, including tenant isolation, serialization,
+nested type distinctions, custom identity, and overlapping entity ids.
 
-`bind()` propagation and executor-override precedence are fixed. Bindings update
-every mounted app; finalization preserves explicit overrides. Later registrations
-require remounting each host, while existing providers retain consistent snapshots.
-See `fastbff/app_test.py` and the README's dependency-injection section.
+### A4 · Output contracts
 
----
+Every successful handler result goes through a reusable Pydantic
+`TypeAdapter` for the query output before it enters either cache. Relation
+merging prepares mappings and leaves existing DTOs alone. This supports
+plain, optional, list and keyed DTOs. Raw mapping annotations are allowed
+only where the declared output has a corresponding model. Failures retain
+Pydantic's field locations and can be retried. All 109 locked tests passed,
+including wrong cardinality, constrained scalar results, mixed pages,
+optional rows, and a failed multi-entity batch followed by a retry.
 
-## P2 — packaging and release process
+### A5 · SQLAlchemy row boundaries
 
-Shipped in 0.2.0: Beta status + version bump (`pyproject.toml`), `__version__`
-from package metadata (`fastbff/__init__.py`), `CHANGELOG.md` (Keep-a-Changelog),
-and a tag/version guard in `publish.yml`. CI hardening (SHA-pinned actions,
-least-privilege perms, coverage + Codecov, `pip-audit`, CodeQL, dependabot,
-`SECURITY.md`) also landed. See `git log`.
+Converter overloads return dictionaries by default. A keyword-only
+`row_type=TeamRaw` validates the raw mapping and gives callers an accurate
+return type. This keeps the old positional or keyword `return_type`
+working with a deprecation warning, without pretending a raw dict is a DTO.
+The sample uses a TypedDict with an integer owner column. All 111 locked
+tests passed, including SQLite projections, malformed columns, empty
+results, legacy calls, and one owner SELECT per page on both routes.
 
-### 4. No docs site
+### A6 · Entity declarations and key normalization
 
-Optional but recommended: a docs site (mkdocs-material) for the cookbook +
-reference, separate from the README. (`CONTRIBUTING.md` and a manual-dispatch
-TestPyPI dry-run workflow, `.github/workflows/testpypi.yml`, shipped — see
-`git log`.)
+Entity handlers must accept their query. Validate the named ids field or
+require one unambiguous collection of K. Preserve the declared container
+for partial batches. Query-form Resolve rejects unsatisfied required
+parameters at finalization and normalizes raw keys before both collection
+and merge. A field validator that changes the set must use a custom
+resolver. Collection inputs are materialized once, retaining order and
+duplicates. All 121 locked tests and the five relevant external probes
+passed, including a string id resolved against an integer key.
 
----
+### A7 · Call cache cancellation and cycles
 
-## P3 — ergonomics / nits
+Waiters shield the shared future, so cancelling a subscriber affects
+only that subscriber. Cancelling the producer cancels its subscribers and
+evicts the unfinished work. A retry can execute immediately. Track the
+waits between producers using task-local context and live edges with
+reference counts. Cycles, including those between independently started
+queries, fail with `QueryCycleError` without exposing key data. All 126
+locked tests passed, including sequential and concurrent cycles.
 
-- `FastBFF` itself is usable as a `dependency_overrides_provider`.
-  Document this — it makes custom test harnesses easier. (Likely
-  subsumed by the P0 #2 rework.)
+### A8 · Entity reservations
 
----
+Claim missing ids synchronously and associate each with its batch's
+producer. Disjoint recursive loads can proceed, overlapping calls join
+each shared producer once, and genuine cycles fail. Successful batches
+publish only requested ids and cache absences. Cancellation or failure
+releases reservations. Typed id tokens distinguish separate calls for
+Python-equal keys such as True and 1. All 132 locked tests passed, including
+concurrent overlap, negative caching, retries and disjoint recursion.
 
-## Test coverage gaps
+### A9 · Structured resolver cleanup
 
-Cases that bite first-time users; we should have at least one regression
-test per row:
+Parallel relation batches use asyncio.TaskGroup. A single failure retains
+its original type for FastAPI exception handlers. Simultaneous failures
+remain grouped. A test showed that native task cancellation alone let
+the session close before a sync worker stopped. Sync dispatch now shields
+and joins its worker, including under repeated cancellation. A blocking
+handler therefore needs its own I/O timeout. All 136 tests passed on
+both the locked and newest FastAPI environments.
 
-- ~~Async handler / async transformer.~~ — supported + covered by
-  `query_executor_test.py`.
-- `validate_batch` over a large page (sanity / performance smoke).
+### A10 · Atomic configuration
+
+QueryRouter owns one authoritative query-type index. A function set
+checks uniqueness. Every candidate in a router merge is checked before
+publication. A monotonic revision replaces the handler id tuple, so
+registration through app.router also invalidates the provider without
+rescanning the graph. The public read-only view stays live. All 138
+locked tests passed, including a late conflict and a retry after a rejected
+registration with dependencies.
+
+### A11 · Response plans
+
+Build a finite, read-only graph from Pydantic model_fields at finalization.
+Reverse reachability retains only paths to relations, including mutual
+recursion. Plans live on query definitions and never add attributes to
+application models. Render in field order, preserve defaults, support
+string validation aliases, and track row ancestors separately so shared
+subtrees work and cyclic input fails. All 143 locked tests passed, including
+plain trees, back edges, aliases, cycles and incomplete forward references.
+
+### A12a · Generic contracts
+
+Delegate specialization to BaseModel and capture the public Python type
+arguments at subscription time. This removes the MRO scan of Pydantic's
+private generic metadata. Reject unbound output types and handle Query[None],
+ordinary inherited collections and reordered type parameters. Both test
+environments passed 145 tests. Static checks also confirmed that decorators
+preserve handler types and fetch infers model and entity mapping results.
+
+### A12 · Compile a request-independent plan
+
+The core compiler snapshots query declarations, validates invocations and
+prepares adapters and relation plans. Both the registry and each handler's
+argument slots are read-only. The FastAPI adapter alone translates dependency
+markers to signature parameters. Each request gets fresh dependency values
+and caches. Standalone create() still accepts the live registry for tests.
+Missing inputs, generator handlers and invalid resolver signatures fail at
+startup. Callable instances work with bound hints. Both environments passed
+153 tests and both local type checkers passed.
+
+### A13 · Route-specific providers
+
+Pass executor_for(*queries) or sync_executor_for(*queries) directly to
+Depends. Follow Resolve targets transitively, keep registration order, and
+list dynamic fetches as additional roots. Append-only registration lets a
+successfully selected root set keep one callable identity for FastAPI's
+request cache. Different scopes have distinct executor caches. The original
+mount and class-based injections still use the full registry. Direct
+providers expose body, header and security requirements in OpenAPI. Use
+FastAPI's overrides for the provider itself. Both environments passed 159
+project tests plus the 13 review probes. Eleven probes run unchanged. The
+two using the new controls request parallel=True for sibling cancellation
+and executor_for(Number) for dependency isolation.
+
+### A14 · Isolated tests and cache resets
+
+QueryExecutorMock(strict=True) and its create(..., strict=True) factory
+raise UnstubbedQueryError before a real handler can run. Keep the published
+fall-through default for existing partial mocks despite the stricter default
+sketched in ADR 0002. Replacing a stub drops rendered parent results.
+reset_mock() clears stubs, positive and negative caches while preserving
+strictness. Configure stubs between fetches. All 161 locked tests passed.
+
+### A15 · Execution events and diagnostic context
+
+FastBFF and standalone executors accept a synchronous on_event callback.
+Frozen QueryEvent and ResolveEvent values describe durations, failure types,
+distinct requested, missing and shared entity counts and relation batches.
+Do not capture keys, inputs, outputs or exception messages. Callbacks run
+on the loop and must return quickly. Log ordinary observer failures by
+class and keep the original dispatch outcome. Add query and field names
+as notes on the original exceptions. Both environments passed 167 tests,
+including partial batches, negative hits, cancellations and observer errors.
+
+### A16 · Module boundaries and import compatibility
+
+Keep declarations, the registry and compilation in core. Execution owns
+invocation, the request cache and dispatch. Composition uses a small
+ResolutionContext protocol and imports no executor implementation.
+Integrations owns the FastAPI and SQLAlchemy adapters. Standalone queries
+load neither framework. Keep fastbff, fastbff.sqlalchemy and existing class
+import paths as aliases to the same implementations. Internal reflection,
+plan and DI helper signatures are not a supported API. Both environments
+passed 169 tests plus the review probes, including a clean interpreter
+test of the optional imports. Both local type checkers passed.
+
+### A17 · Property and scale checks
+
+Add Hypothesis only to the development group. Generated nested values test
+cache identity, and overlapping batches test tenant separation, deduplication
+and negative caching. Count backend work instead of setting CI time limits.
+A 10,000-row page with duplicate keys and one missing key issued one batch
+of 251 distinct IDs. An 80-level tree reused four entity results. A route
+selecting two of 250 handlers invoked just those two dependencies in
+registration order. Both environments passed 174 tests.
+
+### A18a · Lower-bound compatibility
+
+FastAPI 0.100.0 excludes Pydantic 2.0.0 and 2.0.1. On Python 3.12 with
+Pydantic 2.0.2 and AnyIO 3.4.0, model_rebuild() left quoted collection
+members in model_fields. This lost a nested Resolve edge and missed a
+cycle. Fall back to get_type_hints only for unresolved members. The lower
+bound passed 173 tests with one unsupported yield-scope test skipped.
+Keep support for existing applications on that combination.
+
+### A18b · FastAPI 0.168.4 dependency behavior
+
+Verified the [current release notes](https://fastapi.tiangolo.com/release-notes/)
+and exercised the installed package through public APIs. Both directly
+declared providers and mount() initialize [lifespan dependencies](https://fastapi.tiangolo.com/advanced/lifespan/)
+once at startup and release them at shutdown. Install overrides before
+startup. A later bind takes effect at the next lifespan for those resources.
+Request executors and result caches remain separate. TestClient must run as
+a context manager.
+
+[Dependency concurrency limits](https://fastapi.tiangolo.com/advanced/advanced-dependencies/#limit-dependency-concurrency)
+are shared by reusing the same Depends marker within a worker loop. A
+yielding resource holds its slot through cleanup. Postponed annotations
+created a fresh limit for each compiled provider, so retain evaluated hints
+for the lifetime of one FastBFF instance. A limit controls dependency use
+across requests and cannot make a single session safe for parallel handlers.
+All 180 tests passed on 0.168.4 with httpx2. The original lock passed 174
+and skipped the six new checks for unavailable FastAPI features.
+
+### A18 · CI matrix and development lock
+
+Refresh FastAPI to 0.168.4 and Starlette to 1.11.2. Add httpx2 for
+Starlette's TestClient and keep httpx for ASGI transport tests. The
+declared FastAPI and AnyIO floors remain 0.100 and 3.4. Set the Pydantic
+floor to the first compatible release, 2.0.2. Remove global type rule
+downgrades and limit dynamic typing to the generated signature assignment.
+Local lint, formatting and type checks passed. The locked Python 3.12,
+3.13 and 3.14 jobs passed 180 tests with 93.82–93.97% combined line and
+branch coverage. Five SQLite resource warnings on newer Python versions
+led to A18c. Both new unlocked CI combinations passed uv pip check and
+the suite. Minimum passed 173 with seven unsupported features skipped,
+latest passed 180. FastAPI 0.139.0 and 0.141.1 each passed 174 and skipped
+six. The workflow was validated locally, without running GitHub Actions.
+
+### A18c · Test teardown
+
+The five SQLite warnings came from converter unit tests that returned live
+sessions with no cleanup. Close sessions, dispose engines, remove SQL event
+listeners and use TestClient contexts. Make resource and unraisable
+warnings test failures. Python 3.13 and 3.14 passed 180 tests without the
+warnings. The minimum stack passed 173 with seven skips and third-party
+deprecation warnings from the older HTTP stack.
+
+### A3b · Alias and extra-field collisions
+
+An alias can populate a field while an extra with the field's Python name
+coexists. Merging both dictionaries let a fixed extra hide a changing
+tenant. Preserve them as separate values for every nested model and handle
+read-only mappings by content and type. All 35 cache and property tests
+passed on the minimum stack and locked Python 3.12 and 3.14.
+
+### A6b · Repeatable entity inputs
+
+Pydantic returns a lazy validator for Iterable fields. Reading it during
+the first fetch left no IDs on the next fetch of the same query. Materialize
+Iterable fields of EntityQuery as tuples during field validation. Invalid
+items now fail at construction and dispatch can reuse frozen inputs
+across executors. The 13 entity tests passed on the minimum stack and
+locked Python 3.12 and 3.14.
+
+### A4b · Nested output annotations
+
+Handler introspection strips Annotated recursively. Compare the underlying
+types at each container position while retaining the complete query type
+for validation. Check real Mapping subclasses so both standard and
+typing_extensions TypedDict rows work. Keep mismatched shapes, keys and
+Literal values invalid. All 15 output tests passed on the minimum stack
+and locked Python 3.12 and 3.14.
+
+### A12b · Pydantic response generics
+
+A nested Pydantic generic may expose an empty __parameters__ tuple before
+its type is fully bound. Specialize a temporary Pydantic field in the
+query family's parameter order and read the concrete type from model_fields.
+A tuple wrapper keeps Annotated constraints intact. No hidden fields appear
+on user queries. Reuse Pydantic's specialized class and reject unbound
+collection arguments at registration. All 18 output tests passed on the
+minimum stack and locked Python 3.12 and 3.14.
+
+### A9b · Decorated calls and resolver results
+
+A synchronous wrapper can hide a coroutine function. Wait for the worker,
+then await its result on the loop when appropriate. Close an unstarted
+coroutine if cancellation wins. Require a mapping from a relation resolver
+so an accidental list cannot silently drop keys. The eight invocation
+and lifetime tests passed on the minimum stack and locked Python 3.12
+and 3.14.
+
+### A19a · Static API checks
+
+Include a type-check-only consumer in the existing ty check. Assert
+decorated signatures, async and sync DTO results, typed entity lookups,
+mock factories and SQLAlchemy projections. Keep these assertions out of
+the published package. All three locked interpreters and the newest ty
+accepted them. A temporary incorrect fetch type was rejected as expected.
+
+### A5b · Multi-column projections on SQLAlchemy 2.1
+
+Checking the README against SQLAlchemy 2.1.10 exposed a type error.
+Select[Any] describes a single selected value under its variadic typing.
+Accept Select of any width while keeping the result overloads precise.
+Static assertions now use a real two-column statement. All six README
+examples type-check with both SQLAlchemy 2.0.49 and 2.1.10. All seven
+projection and integration tests passed on both versions.
+
+### A19 · Public guide and packaging
+
+Show scoped async and sync routes as the quickstart. Cover existing class
+injection, binding behavior, migration, sequential execution, resource
+ownership, observer semantics, custom keys, typed rows and strict mocks.
+Keep historical ADRs with links to this log. Refresh contributor guidance
+and the development changelog. Exercise the quickstart directly in pytest.
+
+Built a wheel from the source distribution with uv build. Both archives
+contained all 35 package files including py.typed and excluded test modules.
+Installed the base wheel without SQLAlchemy on Python 3.12 and the source
+distribution with the SQLAlchemy extra on 3.14. Both served the expected
+HTTP responses and OpenAPI from isolated interpreters. All six guide
+examples ran against the extra, including a real SQLite projection.
+The full pre-commit suite passed. No version bump, tag or publication.
+
+### A19b · Repeatable package checks
+
+The latest-dependencies CI job also runs the consumer type assertions.
+Build the source and wheel packages, install the wheel in a separate
+environment without the SQLAlchemy extra, check py.typed and run the README
+test in isolated import mode. The local Python 3.14 reproduction passed.
+Parsed the workflow YAML and checked its shell syntax. GitHub Actions and
+release workflows were not triggered.
+
+### A20 · Audit the dependency lock
+
+The [first audit on PR #13](https://github.com/mikhaillazko/fastbff/actions/runs/51206312193/job/158161541720)
+reported 63 advisories across four versions inherited from master. Update
+the lock to AnyIO 4.16.0, certifi 2026.11.20, filelock 4.7.0 and virtualenv
+21.19.0. Their requirements also move distlib, packaging, python-discovery
+and typing-extensions. Keep the published version ranges, CI audit scope
+and minimum-version compatibility tests unchanged.
+
+The same frozen export and pip-audit command used in CI found no known
+vulnerabilities locally, with no ignored advisories. After syncing the
+new lock, all 194 tests passed on each of Python 3.12, 3.13 and 3.14.
+Ruff, formatting and the package and consumer type checks also passed.
+
+## Latest local verification · 2026-12-23
+
+| FastAPI | Python | Pydantic | Passed | Feature skips | Coverage |
+| --- | --- | --- | ---: | ---: | ---: |
+| 0.168.4, locked | 3.12.13 | 2.13.1 | 194 | 0 | 94.39% |
+| 0.168.4, locked | 3.13.11 | 2.13.1 | 194 | 0 | 94.39% |
+| 0.168.4, locked | 3.14.10 | 2.13.1 | 194 | 0 | 94.26% |
+| 0.168.4, latest dependencies | 3.12.13 and 3.14.10 | 2.14.4 | 194 each | 0 | — |
+| 0.141.1, review stack | 3.12.13 | 2.13.4 | 188 | 6 | — |
+| 0.139.0, original lock plus Hypothesis | 3.12.13 | 2.13.1 | 188 | 6 | — |
+| 0.100.0, minimum | 3.12.13 | 2.0.2 | 187 | 7 | — |
+
+Coverage includes branches. The newest FastAPI stacks ran without warnings.
+Older stacks emitted third-party deprecation warnings. Six checks require
+lifespan dependencies or concurrency limits and one needs yield scopes.
+All 13 review probes passed on Python 3.12 and 3.14 using the two explicit
+options recorded under A13. Ruff, ty, pre-commit, lock consistency and
+isolated installation checks passed.
+
+## Other backlog
+
+- Consider a separate documentation site for the cookbook and API reference.
+- Keep the automated packaging checks and the manual TestPyPI dry run.

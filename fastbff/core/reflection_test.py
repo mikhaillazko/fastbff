@@ -8,10 +8,10 @@ Resolve(_FetchUsers)]'`` rather than the class. The reflection layer must
 resolve those strings (via ``typing.get_type_hints``) so:
 
 * ``Resolve`` / nested fields on the model are still discovered
-  (``fastbff.resolve._introspect``), so ``render`` collects ids across the page
+  (``fastbff.composition.plan``), so ``render`` collects ids across the page
   and issues one bulk :class:`EntityQuery` fetch,
 * ``Depends(...)`` parameters on handlers/resolvers are still picked up by
-  finalize (``fastbff.di``) and injected into the synthesised
+  finalize (``fastbff.integrations.fastapi``) and injected into the synthesised
   ``provide_query_executor`` factory.
 
 Targets are declared at module level — same as a real app — so PEP 563
