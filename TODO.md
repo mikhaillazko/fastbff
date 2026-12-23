@@ -21,7 +21,7 @@ handlers own authorization and I/O. Use synthetic data for public examples.
   declaration order.
 - [x] F4 Exercise the combined design in a FastAPI application. Check the
   documented example, typing, compatibility matrix and migration behavior.
-- [ ] F5 Integrate the test conventions merged into master during development
+- [x] F5 Integrate the test conventions merged into master during development
   and repeat the final checks.
 
 ### Field composition decisions and evidence
@@ -100,6 +100,17 @@ on each locked interpreter and the newer dependency stack. The minimum
 stack passed 299 with 7 feature skips. Both archives contained all 42
 package files and both README tests passed against an isolated wheel
 without SQLAlchemy.
+
+#### F5 · Align with the contributor test conventions
+
+Merged master at `52065b5`. Retained its shared README and typing fixtures
+and followed Arrange, Act, Assert in the new cases. All 433 tests passed
+on each locked interpreter (3.12, 3.13 and 3.14) with overall coverage
+between 95.43% and 95.56%. The newer stack passed 433 tests. The minimum
+stack passed 426 and skipped 7 unavailable FastAPI features. The seven
+README checks passed using an isolated wheel with no SQLAlchemy. Ruff and
+both locked and newer consumer type checks passed. Repeated the local
+profile and ledger comparisons with the same results.
 
 ## Projection planning · 2026-12-23
 

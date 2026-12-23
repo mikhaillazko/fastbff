@@ -66,12 +66,15 @@ def families(app):
 
 @pytest.mark.anyio
 async def test_grouped_and_individual_lookups_share_a_batch_without_flattening(app, families):
+    # Arrange
     view = app.project(_Rows, into=_Profile)
     people = [_Person(name='Sam'), _Person(name='Lee')]
 
+    # Act
     with profile() as trace:
         result = await view.fetch(view.provider(), _Rows())
 
+    # Assert
     assert [row.people for row in result] == [people, people, [], []]
     assert result[0].others == [[], people, people]
     assert families == [{1, 2, 3}]
@@ -79,35 +82,44 @@ async def test_grouped_and_individual_lookups_share_a_batch_without_flattening(a
 
 
 def test_plan_distinguishes_grouped_results_from_many_input_keys(app, families):
+    # Arrange
     view = app.project(_Rows, into=_Profile)
 
+    # Act
     plan = view.explain()
-
     grouped, many = plan.queries[-1].fields
+    exported = plan.to_dict()
+
+    # Assert
     assert grouped.collection and not grouped.many_keys
     assert many.collection and many.many_keys
     assert 'one key' in str(plan)
-    assert plan.to_dict()['queries'][-1]['fields'][0]['many_keys'] is False
+    assert exported['queries'][-1]['fields'][0]['many_keys'] is False
     assert families == []
 
 
 @pytest.mark.anyio
 async def test_discovery_matches_the_whole_group_value_for_a_scalar_id(app, families):
+    # Arrange
     class _Inferred(BaseModel):
         people: list[_Person] = Field(validation_alias='profile_id')
         others: list[list[_Person]] = Field(validation_alias='other_ids')
 
     view = app.project(_Rows, into=_Inferred, via=(_Families,))
 
+    # Act
     result = await view.fetch(view.provider(), _Rows())
+    fields = view.explain().queries[-1].fields
 
+    # Assert
     assert [person.name for person in result[0].people] == ['Sam', 'Lee']
     assert len(result[0].others) == 3
-    assert all(field.inferred for field in view.explain().queries[-1].fields)
+    assert all(field.inferred for field in fields)
 
 
 @pytest.mark.anyio
 async def test_typed_callable_returns_a_bucket_for_each_key(app):
+    # Arrange
     calls = []
 
     async def names(ids: frozenset[int]) -> Mapping[int, list[str]]:
@@ -124,24 +136,31 @@ async def test_typed_callable_returns_a_bucket_for_each_key(app):
     async def read() -> list[dict]:
         return [{'names_for_id': 2}, {'names_for_id': 2}, {}]
 
+    # Act
     result = await app.executor_for(_Read)().fetch(_Read())
 
+    # Assert
     assert [row.names_for_id for row in result] == [['first', 'second'], ['first', 'second'], ['default']]
     assert calls == [{2}]
 
 
 def test_declared_many_keys_cannot_feed_a_single_group(app, families):
+    # Arrange
     class _Wrong(BaseModel):
         others: Annotated[list[_Person], Resolve(_Families)] = Field(validation_alias='other_ids')
 
-    with pytest.raises(ResolveRegistrationError, match=r'_Wrong.others.*collection'):
+    # Act
+    with pytest.raises(ResolveRegistrationError) as exc_info:
         app.project(_Rows, into=_Wrong)
 
+    # Assert
+    exc_info.match(r'_Wrong.others.*collection')
     assert families == []
 
 
 @pytest.mark.anyio
 async def test_relations_inside_grouped_rows_batch_across_all_buckets(app):
+    # Arrange
     calls = []
 
     class _Names(EntityQuery[int, str]):
@@ -162,8 +181,10 @@ async def test_relations_inside_grouped_rows_batch_across_all_buckets(app):
     async def members(q: _Members) -> dict[int, list[dict]]:
         return {1: [{'name': 7}], 2: [], 3: [{'name': 7}, {'name': 8}]}
 
+    # Act
     result = await app.executor_for(_Members)().fetch(_Members(ids=frozenset({1, 2, 3})))
 
+    # Assert
     assert calls == [{7, 8}]
     assert result[2] == []
     assert [person.name for person in result[3]] == ['name-7', 'name-8']

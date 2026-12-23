@@ -62,31 +62,40 @@ def report(app):
 
 @pytest.mark.anyio
 async def test_two_fields_reuse_one_validated_intermediate_and_hide_raw_inputs(report):
+    # Arrange
     view, calls, selections = report
 
+    # Act
     (item,) = await view.fetch(view.provider(), _Read())
+    payload = item.model_dump(by_alias=True)
 
-    assert item.model_dump(by_alias=True) == {'display': 'Start 2025', 'next': 2026, 'title': 'Start'}
+    # Assert
+    assert payload == {'display': 'Start 2025', 'next': 2026, 'title': 'Start'}
     assert calls == [date(2025, 3, 1)]
     assert selections == [SourceSelection(('issue_date', 'name'), frozenset({'label', 'display', 'year', 'next'}))]
 
 
 def test_explain_orders_calculations_and_distinguishes_raw_parameters(report):
+    # Arrange
     view, calls, selections = report
 
+    # Act
     plan = view.explain()
-
     steps = plan.queries[0].derivations
+    metadata = json.dumps(plan.to_dict())
+
+    # Assert
     assert [step.field for step in steps] == ['year', 'label', 'next']
     assert steps[1].parameters == ('title', 'year', 'separator')
     assert steps[1].raw_inputs == ('separator',)
     assert 'year <- issue_year(row.issue_date)' in str(plan)
-    assert 'year' in json.dumps(plan.to_dict())
+    assert 'year' in metadata
     assert calls == selections == []
 
 
 @pytest.mark.anyio
 async def test_nested_derived_only_model_uses_local_fields_and_input_name_fallback(app):
+    # Arrange
     def full_name(first: str, last: str) -> str:
         return f'{first} {last}'
 
@@ -105,12 +114,15 @@ async def test_nested_derived_only_model_uses_local_fields_and_input_name_fallba
     async def entries() -> dict[str, dict]:
         return {'group': {'people': [{'given': 'Lee', 'last': 'Li'}, {'first': 'Ana', 'last': 'Lo'}]}}
 
+    # Act
     result = await app.executor_for(_Entries)().fetch(_Entries())
 
+    # Assert
     assert [item.full for item in result['group'].people] == ['Lee Li', 'Ana Lo']
 
 
 def test_cycle_including_a_later_field_is_rejected_at_compilation():
+    # Arrange
     def first_value(second: int) -> int:
         return second
 
@@ -121,33 +133,54 @@ def test_cycle_including_a_later_field_is_rejected_at_compilation():
         first: Annotated[int, Derive(first_value)]
         second: Annotated[int, Derive(second_value)]
 
-    with pytest.raises(ResolveRegistrationError, match=r'Cyclic.*_Cyclic.*first.*second.*first'):
+    # Act
+    with pytest.raises(ResolveRegistrationError) as exc_info:
         classify_render(_Cyclic)
+
+    # Assert
+    exc_info.match(r'Cyclic.*_Cyclic.*first.*second.*first')
 
 
 def test_self_reference_is_rejected():
+    # Arrange
     def read_self(value: int) -> int:
         return value
 
     class _Self(BaseModel):
         value: Annotated[int, Derive(read_self)]
 
-    with pytest.raises(ResolveRegistrationError, match='value -> value'):
+    # Act
+    with pytest.raises(ResolveRegistrationError) as exc_info:
         classify_render(_Self)
+
+    # Assert
+    exc_info.match('value -> value')
 
 
 def test_mixed_markers_are_rejected():
+    # Arrange
     class _Mixed(BaseModel):
         value: Annotated[int, Resolve(resolver=dict), Derive(lambda number: number)]
 
-    with pytest.raises(ResolveRegistrationError, match='_Mixed.value'):
+    # Act
+    with pytest.raises(ResolveRegistrationError) as exc_info:
         classify_render(_Mixed)
+
+    # Assert
+    exc_info.match('_Mixed.value')
 
 
 @pytest.mark.parametrize('bad', [None, 42, str])
 def test_derive_rejects_non_functions(bad):
-    with pytest.raises(ResolveRegistrationError, match='function'):
+    # Arrange
+    expected = 'function'
+
+    # Act
+    with pytest.raises(ResolveRegistrationError) as exc_info:
         Derive(bad)
+
+    # Assert
+    exc_info.match(expected)
 
 
 async def _async_result(x: int) -> int:
@@ -160,14 +193,20 @@ def _generator(x: int):
 
 @pytest.mark.parametrize('bad', [_async_result, _generator, lambda *args: 1, lambda **kwargs: 1, lambda x, /: x])
 def test_incompatible_functions_are_rejected_before_fetch(bad):
+    # Arrange
     class _Invalid(BaseModel):
         value: Annotated[int, Derive(bad)]
 
-    with pytest.raises(ResolveRegistrationError, match='_Invalid.value'):
+    # Act
+    with pytest.raises(ResolveRegistrationError) as exc_info:
         classify_render(_Invalid)
+
+    # Assert
+    exc_info.match('_Invalid.value')
 
 
 def test_missing_raw_parameter_in_a_typed_row_fails_without_calling_the_source(app):
+    # Arrange
     def bad(missing_input: int) -> int:
         return missing_input
 
@@ -178,12 +217,17 @@ def test_missing_raw_parameter_in_a_typed_row_fails_without_calling_the_source(a
     async def records() -> list[_Record]:
         raise AssertionError
 
-    with pytest.raises(ResolveRegistrationError, match='_Invalid.value.*missing_input.*_Record'):
+    # Act
+    with pytest.raises(ResolveRegistrationError) as exc_info:
         app.project(_Read, into=_Invalid)
+
+    # Assert
+    exc_info.match('_Invalid.value.*missing_input.*_Record')
 
 
 @pytest.mark.anyio
 async def test_hidden_awaitable_is_closed_and_receives_field_context(app):
+    # Arrange
     def wrapped(number: int):
         return _async_result(number)
 
@@ -199,14 +243,17 @@ async def test_hidden_awaitable_is_closed_and_receives_field_context(app):
 
     executor = app.executor_for(_Get)()
 
+    # Act
     with pytest.raises(ResolveError, match='synchronous') as error:
         await executor.fetch(_Get())
 
+    # Assert
     assert any('deriving _View.value' in note for note in error.value.__notes__)
 
 
 @pytest.mark.anyio
 async def test_invalid_input_is_retryable_and_the_successful_result_is_cached(app):
+    # Arrange
     attempts = iter(['wrong', '3'])
     seen = []
 
@@ -226,11 +273,13 @@ async def test_invalid_input_is_retryable_and_the_successful_result_is_cached(ap
 
     executor = app.executor_for(_Get)()
 
+    # Act
     with pytest.raises(ValidationError) as error:
         await executor.fetch(_Get())
     result = await executor.fetch(_Get())
     cached = await executor.fetch(_Get())
 
+    # Assert
     assert any('deriving _View.value' in note for note in error.value.__notes__)
     assert result is cached
     assert result.value == 6
@@ -240,6 +289,7 @@ async def test_invalid_input_is_retryable_and_the_successful_result_is_cached(ap
 @pytest.mark.anyio
 @pytest.mark.parametrize('use_alias', [False, True])
 async def test_raw_iterator_and_resolved_sibling_can_both_feed_a_calculation(app, use_alias):
+    # Arrange
     class _Labels(EntityQuery[int, str]):
         ids: frozenset[int]
 
@@ -263,14 +313,17 @@ async def test_raw_iterator_and_resolved_sibling_can_both_feed_a_calculation(app
     async def get() -> dict:
         return {'ids': iter([1, 2, 3])}
 
+    # Act
     item = await app.executor_for(_Get)().fetch(_Get())
 
+    # Assert
     assert item.missing == 1
     assert item.names == ['name-2', 'name-3']
 
 
 @pytest.mark.anyio
 async def test_final_field_constraints_apply_to_a_derived_value(app):
+    # Arrange
     def difference(left: int, right: int) -> int:
         return left - right
 
@@ -286,7 +339,9 @@ async def test_final_field_constraints_apply_to_a_derived_value(app):
 
     executor = app.executor_for(_Get)()
 
+    # Act
     with pytest.raises(ValidationError) as error:
         await executor.fetch(_Get())
 
+    # Assert
     assert error.value.errors()[0]['loc'] == ('balance',)

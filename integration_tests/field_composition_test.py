@@ -91,6 +91,7 @@ def database(request):
 
 @pytest.mark.parametrize('parallel', [False, True])
 def test_one_scoped_page_drives_two_batch_loaders_and_local_calculations(database, parallel):
+    # Arrange
     engine, teams = database
     bff = FastBFF(parallel=parallel)
     directory = QueryRouter()
@@ -129,9 +130,12 @@ def test_one_scoped_page_drives_two_batch_loaders_and_local_calculations(databas
     def team_page(ex: Annotated[SyncQueryExecutor, Depends(detail.sync_provider)]) -> list[_Team]:
         return detail.fetch_sync(ex, _Teams())
 
+    # Act
     with TestClient(api) as client:
         response = client.get('/teams', headers={'X-Tenant': '7'})
+    params = api.openapi()['paths']['/teams']['get']['parameters']
 
+    # Assert
     assert response.status_code == 200
     assert response.json() == [
         {'id': 1, 'invites_allowed': False, 'members': ['Ana', 'Lee'], 'pending': 1},
@@ -139,11 +143,12 @@ def test_one_scoped_page_drives_two_batch_loaders_and_local_calculations(databas
     ]
     assert statements == [('id', 'capacity')]
     assert batches == {'members': [{1, 3}], 'pending': [{1, 3}]}
-    assert [p['name'] for p in api.openapi()['paths']['/teams']['get']['parameters']] == ['x-tenant']
+    assert [p['name'] for p in params] == ['x-tenant']
 
 
 @pytest.mark.anyio
 async def test_sql_cannot_order_by_a_calculation_that_shadows_a_real_column(app, database):
+    # Arrange
     _, teams = database
 
     class _View(BaseModel):
@@ -156,5 +161,9 @@ async def test_sql_cannot_order_by_a_calculation_that_shadows_a_real_column(app,
 
     detail = app.project(_Teams, into=_View)
 
-    with pytest.raises(SourceSelectionError, match='local source column'):
+    # Act
+    with pytest.raises(SourceSelectionError) as exc_info:
         await detail.fetch(detail.provider(), _Teams())
+
+    # Assert
+    exc_info.match('local source column')
