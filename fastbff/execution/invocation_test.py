@@ -24,7 +24,8 @@ def _wrapped(handler):
     return wrapper
 
 
-def test_sync_decorator_preserving_an_async_signature_runs_body_on_loop(app):
+@pytest.mark.anyio
+async def test_sync_decorator_preserving_an_async_signature_runs_body_on_loop(app):
     loops = []
 
     @_wrapped
@@ -44,42 +45,45 @@ def test_sync_decorator_preserving_an_async_signature_runs_body_on_loop(app):
         loops.append(asyncio.get_running_loop())
         return {'number': 1}
 
-    async def run():
-        ex = app.finalize()()
-        assert (await ex.fetch(Get())).number == 2
-        assert (await ex.fetch(Get())).number == 2
-        assert loops == [asyncio.get_running_loop()] * 2
+    executor = app.finalize()()
+    loop = asyncio.get_running_loop()
 
-    asyncio.run(run())
+    first = await executor.fetch(Get())
+    cached = await executor.fetch(Get())
+
+    assert first.number == cached.number == 2
+    assert loops == [loop, loop]
 
 
-def test_cancellation_closes_an_unstarted_coroutine_returned_by_worker():
+@pytest.mark.anyio
+async def test_cancellation_closes_an_unstarted_coroutine_returned_by_worker():
     started = threading.Event()
     release = threading.Event()
     calls = []
 
     def make_coroutine():
         started.set()
-        assert release.wait(3)
+        if not release.wait(3):
+            raise TimeoutError('Worker was never released')
         calls.append(asyncio.sleep(0))
         return calls[0]
 
-    async def run():
-        async with asyncio.timeout(3):
-            task = asyncio.create_task(invoke(make_coroutine))
-            while not started.is_set():
-                await asyncio.sleep(0.001)
-            task.cancel()
-            await asyncio.sleep(0)
-            release.set()
-            with pytest.raises(asyncio.CancelledError):
-                await task
-            assert getcoroutinestate(calls[0]) == CORO_CLOSED
+    async with asyncio.timeout(3):
+        task = asyncio.create_task(invoke(make_coroutine))
+        while not started.is_set():
+            await asyncio.sleep(0.001)
 
-    asyncio.run(run())
+        task.cancel()
+        await asyncio.sleep(0)
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    assert getcoroutinestate(calls[0]) == CORO_CLOSED
 
 
-def test_malformed_batch_fails_with_the_field_name(app):
+@pytest.mark.anyio
+async def test_malformed_batch_fails_with_the_field_name(app):
     async def resolver(ids):
         return ['not keyed']
 
@@ -93,5 +97,7 @@ def test_malformed_batch_fails_with_the_field_name(app):
     async def get() -> dict:
         return {'names': [1]}
 
+    executor = app.finalize()()
+
     with pytest.raises(ResolveError, match='names.*mapping'):
-        asyncio.run(app.finalize()().fetch(Get()))
+        await executor.fetch(Get())

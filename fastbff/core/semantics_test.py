@@ -1,4 +1,3 @@
-import asyncio
 from typing import Annotated
 from typing import NewType
 from typing import NotRequired
@@ -45,7 +44,8 @@ def _register(app):
 
 
 @pytest.mark.parametrize('row_type', [_Good, _Untyped, dict])
-def test_compatible_rows_keep_existing_key_validation(app, row_type):
+@pytest.mark.anyio
+async def test_compatible_rows_keep_existing_key_validation(app, row_type):
     _register(app)
 
     class Read(Query[list[_View]]):
@@ -55,11 +55,15 @@ def test_compatible_rows_keep_existing_key_validation(app, row_type):
     async def read() -> list[row_type]:
         return [{'owner_id': 3}, {'owner_id': '3'}, {'owner_id': None}]
 
-    result = asyncio.run(app.executor_for(Read)().fetch(Read()))
+    executor = app.executor_for(Read)()
+
+    result = await executor.fetch(Read())
+
     assert [item.owner for item in result] == ['user 3', 'user 3', None]
 
 
-def test_mismatched_alias_fails_without_executing_a_handler(app):
+@pytest.mark.parametrize('operation', ['finalize', 'explain', 'executor_for'])
+def test_mismatched_alias_fails_without_executing_a_handler(app, operation):
     _register(app)
 
     class BadRead(Query[dict[str, _View]]):
@@ -69,10 +73,17 @@ def test_mismatched_alias_fails_without_executing_a_handler(app):
     def read() -> dict[str, _Bad]:
         raise AssertionError
 
-    for build in (app.finalize, lambda: app.explain(BadRead), lambda: app.executor_for(BadRead)):
-        with pytest.raises(ResolveRegistrationError, match=r'_View.owner.*_Bad.owner_id.*TeamId.*_Users.*UserId'):
-            build()
-    assert app.explain(_Users).roots == (_Users,)
+    build = {
+        'finalize': app.finalize,
+        'explain': lambda: app.explain(BadRead),
+        'executor_for': lambda: app.executor_for(BadRead),
+    }[operation]
+
+    with pytest.raises(ResolveRegistrationError, match=r'_View.owner.*_Bad.owner_id.*TeamId.*_Users.*UserId'):
+        build()
+    users_plan = app.explain(_Users)
+
+    assert users_plan.roots == (_Users,)
     assert app.dependency_overrides == {}
 
 
@@ -108,7 +119,8 @@ class _Branch(TypedDict):
     children: list['_Branch']
 
 
-def test_recursive_typed_rows_and_collection_item_types(app):
+@pytest.mark.anyio
+async def test_recursive_typed_rows_resolve_collection_items(app):
     _register(app)
 
     class TreeQuery(Query[_Tree]):
@@ -118,9 +130,16 @@ def test_recursive_typed_rows_and_collection_item_types(app):
     async def tree() -> _Branch:
         return {'members': (1, None), 'children': [{'members': (2, 1), 'children': []}]}
 
-    root = asyncio.run(app.executor_for(TreeQuery)().fetch(TreeQuery()))
+    executor = app.executor_for(TreeQuery)()
+
+    root = await executor.fetch(TreeQuery())
+
     assert root.members == ['user 1']
     assert root.children[0].members == ['user 2', 'user 1']
+
+
+def test_mismatched_collection_item_type_fails_at_finalize(app):
+    _register(app)
 
     class Wrong(TypedDict):
         members: list[TeamId | None]

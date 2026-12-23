@@ -20,30 +20,51 @@ class _Q(Query[int]):
     pass
 
 
-def test_compiled_plan_freezes_queries_and_bindings(app):
-    @app.queries
-    def handler(q: _Q, value: int) -> int:
-        return value
+def _handler(q: _Q, value: int) -> int:
+    return value
 
-    slots = {'value': 'slot'}
-    plan = compile_plan(app.query_annotations, bindings_for=lambda fn: slots, parallel=False)
-    slots.clear()
-    assert plan.bindings[handler]['value'] == 'slot'
+
+@pytest.fixture()
+def binding_slots():
+    return {'value': 'slot'}
+
+
+@pytest.fixture()
+def compiled_plan(app, binding_slots):
+    app.queries(_handler)
+    return compile_plan(app.query_annotations, bindings_for=lambda fn: binding_slots, parallel=False)
+
+
+def test_compiled_plan_copies_bindings(compiled_plan, binding_slots):
+    binding_slots.clear()
+
+    assert compiled_plan.bindings[_handler]['value'] == 'slot'
+
+
+def test_compiled_queries_are_read_only(compiled_plan):
     with pytest.raises(TypeError):
-        plan.queries[_Q] = None
+        compiled_plan.queries[_Q] = None
+
+
+def test_compiled_bindings_are_read_only(compiled_plan):
     with pytest.raises(TypeError):
-        plan.bindings[handler]['value'] = None
+        compiled_plan.bindings[_handler]['value'] = None
+
+
+def test_compiled_query_annotations_are_frozen(compiled_plan):
     with pytest.raises(FrozenInstanceError):
-        plan.queries[_Q].query_type = str
+        compiled_plan.queries[_Q].query_type = str
 
-    class Other(Query[str]):
+
+def test_compiled_plan_excludes_later_registrations(app, compiled_plan):
+    class _Other(Query[str]):
         pass
 
-    @app.queries(Other)
+    @app.queries(_Other)
     def get() -> str:
         return 'v'
 
-    assert Other not in plan.queries
+    assert _Other not in compiled_plan.queries
 
 
 def test_missing_dependency_fails_at_finalize(app):
@@ -82,14 +103,22 @@ def test_resolver_must_accept_ids_as_first_argument(app):
         app.finalize()
 
 
-def test_async_callable_instance_uses_bound_signature_and_runs_on_loop(app):
+@pytest.mark.anyio
+async def test_async_callable_instance_uses_bound_signature_and_runs_on_loop(app):
     class Handler:
         async def __call__(self, q: _Q, executor: QueryExecutor) -> int:
-            assert asyncio.get_running_loop()
+            self.loop = asyncio.get_running_loop()
             return 7
 
-    app.queries(Handler())
-    assert asyncio.run(app.finalize()().fetch(_Q())) == 7
+    handler = Handler()
+    app.queries(handler)
+    executor = app.finalize()()
+    loop = asyncio.get_running_loop()
+
+    result = await executor.fetch(_Q())
+
+    assert result == 7
+    assert handler.loop is loop
 
 
 def test_generator_handler_is_rejected(app):
@@ -107,5 +136,6 @@ def test_async_generator_instance_is_rejected(app):
             yield 1
 
     app.queries(Handler())
+
     with pytest.raises(QueryRegistrationError, match='generator'):
         app.finalize()

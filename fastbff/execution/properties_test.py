@@ -5,6 +5,7 @@ from collections import Counter
 from copy import deepcopy
 from typing import Any
 
+import pytest
 from hypothesis import given
 from hypothesis import settings
 from hypothesis import strategies as st
@@ -28,16 +29,35 @@ values = st.recursive(
 )
 
 
-@given(st.dictionaries(st.text(max_size=5), values, max_size=5), st.text(max_size=10))
-def test_cache_key_is_independent_of_mapping_order_and_retains_all_fields(filters, region):
+filters = st.dictionaries(st.text(max_size=5), values, max_size=5)
+
+
+@given(filters, st.text(max_size=10))
+def test_cache_key_is_independent_of_mapping_order(entries, region):
     cache = QueryCache()
-    original = _Request(filters=filters, region=region, extra_key=[True])
-    equivalent = _Request(filters=dict(reversed(deepcopy(filters).items())), region=region, extra_key=[True])
+    original = _Request(filters=entries, region=region, extra_key=[True])
+    equivalent = _Request(filters=dict(reversed(deepcopy(entries).items())), region=region, extra_key=[True])
+
     key = cache.query_key(original)
-    assert key == cache.query_key(equivalent)
-    assert hash(key) == hash(cache.query_key(equivalent))
-    assert key != cache.query_key(original.model_copy(update={'region': region + '!'}))
-    assert key != cache.query_key(original.model_copy(update={'extra_key': [1]}))
+    equivalent_key = cache.query_key(equivalent)
+
+    assert key == equivalent_key
+    assert hash(key) == hash(equivalent_key)
+
+
+@given(filters, st.text(max_size=10))
+def test_cache_key_retains_excluded_and_extra_fields(entries, region):
+    cache = QueryCache()
+    original = _Request(filters=entries, region=region, extra_key=[True])
+    different_region = original.model_copy(update={'region': region + '!'})
+    different_extra = original.model_copy(update={'extra_key': [1]})
+
+    key = cache.query_key(original)
+    region_key = cache.query_key(different_region)
+    extra_key = cache.query_key(different_extra)
+
+    assert key != region_key
+    assert key != extra_key
 
 
 class _Entities(EntityQuery[int, str]):
@@ -52,30 +72,32 @@ batches = st.lists(
 )
 
 
+@pytest.mark.anyio
 @settings(max_examples=75, deadline=None)
 @given(batches)
-def test_overlapping_entity_batches_claim_each_tenant_key_once(requests):
+async def test_overlapping_entity_batches_claim_each_tenant_key_once(requests):
     app = FastBFF()
-    calls = Counter()
+    calls = []
 
     def backend(tenant, ids):
         return {key: f'{tenant}/{key}' for key in ids if (key + tenant) % 3}
 
     @app.queries
     async def entities(query: _Entities) -> dict[int, str]:
-        assert query.ids
-        calls.update((query.tenant, key) for key in query.ids)
+        calls.append(query)
         await asyncio.sleep(0)
         return backend(query.tenant, query.ids)
 
-    async def run():
-        executor = app.finalize()()
-        queries = [_Entities(tenant=tenant, ids=ids) for tenant, ids in requests]
-        parallel = await asyncio.gather(*(executor.fetch(q) for q in queries))
-        expected = [backend(tenant, ids) for tenant, ids in requests]
-        assert parallel == expected
-        # A second pass also exercises cached absences.
-        assert [await executor.fetch(q) for q in queries] == expected
+    executor = app.finalize()()
+    queries = [_Entities(tenant=tenant, ids=ids) for tenant, ids in requests]
+    expected = [backend(tenant, ids) for tenant, ids in requests]
+    expected_calls = Counter({(tenant, key): 1 for tenant, ids in requests for key in ids})
 
-    asyncio.run(run())
-    assert calls == Counter({(tenant, key): 1 for tenant, ids in requests for key in ids})
+    parallel = await asyncio.gather(*(executor.fetch(q) for q in queries))
+    # A second pass also exercises cached absences.
+    cached = [await executor.fetch(q) for q in queries]
+
+    assert parallel == expected
+    assert cached == expected
+    assert all(call.ids for call in calls)
+    assert Counter((call.tenant, key) for call in calls for key in call.ids) == expected_calls

@@ -1,5 +1,6 @@
 """Public import identities and framework boundaries."""
 
+import json
 import subprocess
 import sys
 import textwrap
@@ -16,8 +17,6 @@ def test_public_types_are_the_same_in_existing_modules():
     from fastbff.query_executor.query_executor_mock import QueryExecutorMock as LegacyMock
     from fastbff.resolve import Resolve
     from fastbff.router import QueryRouter
-    from fastbff.sqlalchemy import SqlalchemyConverter
-    from fastbff.sqlalchemy.converter import SqlalchemyConverter as LegacyConverter
 
     assert Query is fastbff.Query
     assert EntityQuery is fastbff.EntityQuery
@@ -26,6 +25,12 @@ def test_public_types_are_the_same_in_existing_modules():
     assert SyncQueryExecutor is fastbff.SyncQueryExecutor
     assert Resolve is fastbff.Resolve
     assert QueryRouter is fastbff.QueryRouter
+
+
+def test_sqlalchemy_converter_is_reexported_from_the_existing_module():
+    from fastbff.sqlalchemy import SqlalchemyConverter
+    from fastbff.sqlalchemy.converter import SqlalchemyConverter as LegacyConverter
+
     assert SqlalchemyConverter is LegacyConverter
 
 
@@ -33,6 +38,7 @@ def test_standalone_execution_does_not_load_framework_adapters():
     # A fresh interpreter avoids relying on pytest module collection order.
     script = """
         import asyncio
+        import json
         import sys
         from fastbff import FastBFF, Query, QueryExecutor
 
@@ -46,10 +52,17 @@ def test_standalone_execution_does_not_load_framework_adapters():
             return 42
 
         executor = QueryExecutor.create(app.query_annotations)
-        assert asyncio.run(executor.fetch(Ping())) == 42
-        assert 'fastapi' not in sys.modules
-        assert 'sqlalchemy' not in sys.modules
-        assert 'fastbff.integrations.fastapi' not in sys.modules
-        assert 'fastbff.integrations.sqlalchemy' not in sys.modules
+
+        result = asyncio.run(executor.fetch(Ping()))
+        print(json.dumps([result, list(sys.modules)]))
     """
-    subprocess.run([sys.executable, '-c', textwrap.dedent(script)], check=True)
+    command = [sys.executable, '-c', textwrap.dedent(script)]
+
+    completed = subprocess.run(command, check=True, capture_output=True, text=True)
+    result, modules = json.loads(completed.stdout)
+
+    assert result == 42
+    assert 'fastapi' not in modules
+    assert 'sqlalchemy' not in modules
+    assert 'fastbff.integrations.fastapi' not in modules
+    assert 'fastbff.integrations.sqlalchemy' not in modules

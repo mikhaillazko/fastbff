@@ -1,6 +1,5 @@
 """Plan response types once per definition, with no global model state."""
 
-import asyncio
 from typing import Annotated
 
 import pytest
@@ -38,7 +37,8 @@ class GetFolders(Query[list[Folder]]):
     pass
 
 
-def test_recursive_plain_model_requires_no_rendering(app):
+@pytest.mark.anyio
+async def test_recursive_plain_model_requires_no_rendering(app):
     class Get(Query[Tree]):
         pass
 
@@ -47,11 +47,15 @@ def test_recursive_plain_model_requires_no_rendering(app):
         return {'children': [{}]}
 
     ex = app.finalize()()
+
+    result = await ex.fetch(Get())
+
     assert app.query_annotations[Get].render_target is None
-    assert asyncio.run(ex.fetch(Get())) == Tree(children=[Tree()])
+    assert result == Tree(children=[Tree()])
 
 
-def test_back_edges_and_aliases_preserve_shared_rows_without_mutating_the_model(app):
+@pytest.mark.anyio
+async def test_back_edges_and_aliases_preserve_shared_rows_without_mutating_the_model(app):
     seen = []
 
     @app.queries
@@ -66,7 +70,10 @@ def test_back_edges_and_aliases_preserve_shared_rows_without_mutating_the_model(
     async def folders() -> list[dict]:
         return page
 
-    result = asyncio.run(app.finalize()().fetch(GetFolders()))
+    executor = app.finalize()()
+
+    result = await executor.fetch(GetFolders())
+
     assert [row.owner for row in result] == ['1', '2']
     assert [row.children[0].parent.owner for row in result] == ['3', '3']
     assert result[0].children[0].parent.children == []
@@ -75,7 +82,8 @@ def test_back_edges_and_aliases_preserve_shared_rows_without_mutating_the_model(
     assert not any(name.startswith('__fastbff_') for model in [Folder, Child] for name in vars(model))
 
 
-def test_cyclic_input_is_distinct_from_a_recursive_schema(app):
+@pytest.mark.anyio
+async def test_cyclic_input_is_distinct_from_a_recursive_schema(app):
     @app.queries
     async def names(q: Names) -> dict[int, str]:
         return {n: str(n) for n in q.ids}
@@ -86,8 +94,10 @@ def test_cyclic_input_is_distinct_from_a_recursive_schema(app):
         root['children'] = [{'parent': root}]
         return [root]
 
+    executor = app.finalize()()
+
     with pytest.raises(ResolveError, match='Cyclic raw row'):
-        asyncio.run(app.finalize()().fetch(GetFolders()))
+        await executor.fetch(GetFolders())
 
 
 def test_multiple_markers_fail_with_field_name():
@@ -137,6 +147,8 @@ def test_alias_choices_must_not_consume_a_replaced_relation_key():
     with pytest.raises(ResolveRegistrationError, match=r'_Labels.primary.*_Labels.secondary'):
         classify_render(_Labels)
 
+
+def test_relation_requires_a_single_string_alias():
     class _Ambiguous(BaseModel):
         primary: Annotated[str, Resolve(Names)] = Field(validation_alias=AliasChoices('id', 'other'))
 
@@ -144,7 +156,8 @@ def test_alias_choices_must_not_consume_a_replaced_relation_key():
         classify_render(_Ambiguous)
 
 
-def test_missing_alias_does_not_read_another_fields_input(app):
+@pytest.mark.anyio
+async def test_missing_alias_does_not_read_another_fields_input(app):
     class _Labels(BaseModel):
         primary: int = Field(validation_alias='label')
         label: Annotated[str | None, Resolve(Names)] = Field(validation_alias='label_id')
@@ -160,11 +173,16 @@ def test_missing_alias_does_not_read_another_fields_input(app):
     async def read() -> dict:
         return {'label': 42}
 
-    result = asyncio.run(app.executor_for(_Read)().fetch(_Read()))
-    assert result.primary == 42 and result.label is None
+    executor = app.executor_for(_Read)()
+
+    result = await executor.fetch(_Read())
+
+    assert result.primary == 42
+    assert result.label is None
 
 
-def test_populate_by_name_preserves_an_unambiguous_name_fallback(app):
+@pytest.mark.anyio
+async def test_populate_by_name_preserves_an_unambiguous_name_fallback(app):
     class _Labels(BaseModel, populate_by_name=True):
         label: Annotated[str, Resolve(Names)] = Field(validation_alias='label_id')
 
@@ -179,11 +197,15 @@ def test_populate_by_name_preserves_an_unambiguous_name_fallback(app):
     async def read() -> list[dict]:
         return [{'label': 42}, {'label': 43, 'label_id': 44}]
 
-    result = asyncio.run(app.executor_for(_Read)().fetch(_Read()))
+    executor = app.executor_for(_Read)()
+
+    result = await executor.fetch(_Read())
+
     assert [row.label for row in result] == ['42', '44']
 
 
-def test_two_local_fields_may_still_read_one_key_beside_a_relation(app):
+@pytest.mark.anyio
+async def test_two_local_fields_may_still_read_one_key_beside_a_relation(app):
     class _Labels(BaseModel):
         first: int = Field(validation_alias='id')
         second: int = Field(validation_alias='id')
@@ -200,7 +222,10 @@ def test_two_local_fields_may_still_read_one_key_beside_a_relation(app):
     async def read() -> dict:
         return {'id': 42, 'label_id': 7}
 
-    result = asyncio.run(app.executor_for(_Read)().fetch(_Read()))
+    executor = app.executor_for(_Read)()
+
+    result = await executor.fetch(_Read())
+
     assert result.model_dump() == {'first': 42, 'second': 42, 'label': '7'}
 
 

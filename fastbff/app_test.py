@@ -1,13 +1,10 @@
 """Tests for :class:`FastBFF` and :class:`QueryRouter` — local registration,
 ``include_router`` merge, ``bind``/``mount`` DI wiring, and finalize behaviour.
 
-``QueryExecutor.fetch`` is a coroutine, so scenarios that dispatch a query drive
-it with ``asyncio.run`` — no pytest-asyncio plugin required. Resolvers are
-discovered from the ``Resolve`` fields of registered queries' response models,
-so composition needs no decorator.
+Resolvers are discovered from the ``Resolve`` fields of registered queries'
+response models, so composition needs no decorator.
 """
 
-import asyncio
 from typing import Annotated
 from typing import Literal
 
@@ -40,8 +37,8 @@ class _FetchUsers(EntityQuery[int, _UserDTO]):
     ids: frozenset[int]
 
 
-def test_bff_app_renders_a_resolve_field() -> None:
-    # Arrange
+@pytest.mark.anyio
+async def test_bff_app_renders_a_resolve_field() -> None:
     app = FastBFF()
     db_calls: list[frozenset[int]] = []
 
@@ -65,11 +62,11 @@ def test_bff_app_renders_a_resolve_field() -> None:
             {'id': 3, 'owner': 10},
         ]
 
-    # Act
     query_executor = app.finalize()()
-    results = asyncio.run(query_executor.fetch(_FetchTeams()))
 
-    # Assert — one bulk fetch for the deduped owner ids, values fanned back out.
+    results = await query_executor.fetch(_FetchTeams())
+
+    # One bulk fetch supplies both teams that share an owner.
     assert db_calls == [frozenset({10, 20})]
     assert [row.owner for row in results] == [
         _UserDTO(id=10, name='u10'),
@@ -78,8 +75,8 @@ def test_bff_app_renders_a_resolve_field() -> None:
     ]
 
 
-def test_include_router_merges_queries() -> None:
-    # Arrange
+@pytest.mark.anyio
+async def test_include_router_merges_queries() -> None:
     router = QueryRouter()
     db_calls: list[frozenset[int]] = []
 
@@ -110,13 +107,11 @@ def test_include_router_merges_queries() -> None:
         return teams_by_type[query.type]
 
     app = FastBFF()
+
     app.include_router(router)
-
-    # Act
     query_executor = app.finalize()()
-    results = asyncio.run(query_executor.fetch(_FetchTeams(type='volleyball')))
+    results = await query_executor.fetch(_FetchTeams(type='volleyball'))
 
-    # Assert — the resolver discovered from _TeamDTO runs through the app's scope.
     assert db_calls == [frozenset({10, 20})]
     assert [row.owner for row in results] == [
         _UserDTO(id=10, name='u10'),
@@ -150,14 +145,14 @@ def test_include_router_raises_on_duplicate_function() -> None:
         return {}
 
     router.queries(fetch_users)
+    app.queries(fetch_users)
+
     with pytest.raises(QueryRegistrationError, match='Duplicate @queries registration'):
-        app.queries(fetch_users)
         app.include_router(router)
 
 
 def test_query_annotations_is_read_only_view() -> None:
     """``app.query_annotations`` must not let callers mutate the live registry."""
-    # Arrange
     app = FastBFF()
 
     @app.queries
@@ -165,45 +160,42 @@ def test_query_annotations_is_read_only_view() -> None:
         return {}
 
     annotations = app.query_annotations
+    registered = annotations[_FetchUsers]
 
-    # Act & Assert — the live view sees registered queries...
-    assert _FetchUsers in annotations
-
-    # ...but cannot be mutated through the property.
     with pytest.raises(TypeError):
-        annotations[object()] = None  # type: ignore[index]
+        annotations[_FetchUsers] = registered
 
 
 def test_query_annotations_view_reflects_later_registrations() -> None:
     """The view is live, not a snapshot — new ``@queries`` show up automatically."""
-    # Arrange
     app = FastBFF()
     annotations = app.query_annotations
-    assert len(annotations) == 0
+    initial_count = len(annotations)
 
-    # Act
     @app.queries
     def fetch_users(query: _FetchUsers) -> dict[int, _UserDTO]:
         return {}
 
-    # Assert
+    assert initial_count == 0
     assert _FetchUsers in annotations
 
 
-def test_finalize_is_idempotent_and_refinalizes_on_new_registration() -> None:
-    """``finalize`` caches its factory until a new handler invalidates it."""
-    # Arrange
-    app = FastBFF()
-
+@pytest.fixture()
+def finalized_users(app):
     @app.queries
     async def fetch_users(query: _FetchUsers) -> dict[int, _UserDTO]:
         return {}
 
-    # Act & Assert — repeated finalize returns the same synthesized factory...
-    first = app.finalize()
-    assert app.finalize() is first
+    return app.finalize()
 
-    # ...until a new registration invalidates it, forcing a rebuild.
+
+def test_finalize_reuses_the_factory_without_new_registrations(app, finalized_users) -> None:
+    factory = app.finalize()
+
+    assert factory is finalized_users
+
+
+def test_finalize_rebuilds_the_factory_after_new_registration(app, finalized_users) -> None:
     class _FetchLeads(EntityQuery[int, _UserDTO]):
         ids: frozenset[int]
 
@@ -211,14 +203,15 @@ def test_finalize_is_idempotent_and_refinalizes_on_new_registration() -> None:
     async def fetch_leads(query: _FetchLeads) -> dict[int, _UserDTO]:
         return {}
 
-    assert app.finalize() is not first
+    factory = app.finalize()
+
+    assert factory is not finalized_users
 
 
 def test_mount_installs_executor_overrides() -> None:
     """``mount`` copies both executor overrides into the FastAPI app so async
     endpoints (``QueryExecutor``) and sync endpoints (``SyncQueryExecutor``)
     resolve through the synthesized factory."""
-    # Arrange
     app = FastBFF()
 
     @app.queries
@@ -227,10 +220,8 @@ def test_mount_installs_executor_overrides() -> None:
 
     fastapi_app = FastAPI()
 
-    # Act
     app.mount(fastapi_app)
 
-    # Assert
     assert QueryExecutor in fastapi_app.dependency_overrides
     assert SyncQueryExecutor in fastapi_app.dependency_overrides
 
@@ -239,7 +230,6 @@ def test_finalize_raises_when_resolve_targets_unregistered_entity_query() -> Non
     """A ``Resolve(QueryType)`` whose target is not a registered ``EntityQuery``
     must blow up at composition time, not at request time."""
 
-    # Arrange
     class _UnregisteredUsers(EntityQuery[int, _UserDTO]):
         ids: frozenset[int]
 
@@ -256,7 +246,6 @@ def test_finalize_raises_when_resolve_targets_unregistered_entity_query() -> Non
     async def fetch_teams() -> list[dict[str, int]]:
         return []
 
-    # Act & Assert
     with pytest.raises(ResolveRegistrationError, match='not a registered EntityQuery'):
         app.finalize()
 
@@ -266,7 +255,6 @@ def test_bind_override_reaches_resolver_through_mount(bind_after_mount: bool) ->
     """An ``app.bind`` override for a resolver's ``Depends`` param flows through
     ``mount`` and is picked up when the resolver runs during render."""
 
-    # Arrange
     class _Greeter:
         def hello(self, name: str) -> str:
             return f'plain hello {name}'
@@ -309,11 +297,9 @@ def test_bind_override_reaches_resolver_through_mount(bind_after_mount: bool) ->
     if bind_after_mount:
         app.bind(_Greeter, lambda: _StubGreeter())
 
-    # Act
     with TestClient(fastapi_app) as client:
         response = client.get('/names')
 
-    # Assert — the stub, not the concrete _Greeter, resolved the field.
     assert response.status_code == 200
     assert response.json() == {'greeting': 'stub hello n1'}
 
@@ -341,11 +327,11 @@ def test_bind_updates_multiple_mounts_without_replacing_override_dictionaries() 
         return 'second'
 
     app.bind(alias, first)
-    for api in apis:
-        assert api.dependency_overrides[_Service] is first
-
+    initial_overrides = [api.dependency_overrides[_Service] for api in apis]
     app.mount(apis[0])
     app.bind(_Service, second)
+
+    assert initial_overrides == [first, first]
     for api, original in zip(apis, original_dicts, strict=True):
         assert api.dependency_overrides is original
         assert api.dependency_overrides[_Service] is second
@@ -379,7 +365,10 @@ def test_explicit_executor_override_survives_finalize_rebuild_and_mount(executor
         return executor is replacement
 
     with TestClient(api) as client:
-        assert client.get('/').json() is True
+        response = client.get('/')
+
+    assert response.status_code == 200
+    assert response.json() is True
     assert app.dependency_overrides[executor_type] is factory
     assert api.dependency_overrides[executor_type] is factory
 
@@ -398,20 +387,22 @@ def test_direct_executor_override_survives_refinalization() -> None:
         return {}
 
     app.finalize()
+
     assert app.dependency_overrides[QueryExecutor] is replacement
 
 
-def test_new_registrations_require_remount_and_do_not_change_old_provider_snapshots() -> None:
-    app = FastBFF()
+class _FetchGreeting(Query[str]):
+    pass
+
+
+@pytest.fixture()
+def mounted_before_registration(app):
     api = FastAPI()
     old_provider = app.mount(api)
     old_executor = old_provider()
 
     async def greeting() -> str:
         return 'new dependency'
-
-    class _FetchGreeting(Query[str]):
-        pass
 
     router = QueryRouter()
 
@@ -425,18 +416,39 @@ def test_new_registrations_require_remount_and_do_not_change_old_provider_snapsh
     async def endpoint(executor: Annotated[QueryExecutor, Depends(QueryExecutor)]) -> str:
         return await executor.fetch(_FetchGreeting())
 
-    with pytest.raises(QueryNotRegisteredError):
-        asyncio.run(old_executor.fetch(_FetchGreeting()))
-    with pytest.raises(QueryNotRegisteredError):
-        asyncio.run(old_provider().fetch(_FetchGreeting()))
+    return api, old_provider, old_executor
 
-    # Finalizing alone does not replace the graph installed on the host app.
+
+@pytest.mark.parametrize('create_after_registration', [False, True])
+@pytest.mark.anyio
+async def test_old_provider_excludes_later_registrations(
+    mounted_before_registration, create_after_registration
+) -> None:
+    _, old_provider, existing_executor = mounted_before_registration
+    executor = old_provider() if create_after_registration else existing_executor
+
+    with pytest.raises(QueryNotRegisteredError):
+        await executor.fetch(_FetchGreeting())
+
+
+def test_finalize_leaves_the_mounted_provider_unchanged(app, mounted_before_registration) -> None:
+    api, old_provider, _ = mounted_before_registration
+
     new_provider = app.finalize()
+
     assert new_provider is not old_provider
     assert api.dependency_overrides[QueryExecutor] is old_provider
-    assert app.mount(api) is new_provider
+
+
+def test_remount_makes_new_registrations_available(app, mounted_before_registration) -> None:
+    api, _, _ = mounted_before_registration
+    new_provider = app.finalize()
+
+    mounted = app.mount(api)
     with TestClient(api) as client:
         response = client.get('/')
+
+    assert mounted is new_provider
     assert response.status_code == 200
     assert response.json() == 'new dependency'
 
@@ -457,5 +469,6 @@ def test_bind_executor_after_mount_reaches_both_async_and_sync_facades() -> None
 
     with TestClient(api) as client:
         response = client.get('/')
+
     assert response.status_code == 200
     assert response.json() is True

@@ -20,12 +20,12 @@ string annotations resolve through the module's globals.
 
 from __future__ import annotations
 
-import asyncio
 from dataclasses import dataclass
 from inspect import signature
 from typing import Annotated
 from typing import get_args
 
+import pytest
 from fastapi import Depends
 from pydantic import BaseModel
 
@@ -60,7 +60,8 @@ class _TeamDTO(BaseModel):
     owner: Annotated[_UserDTO | None, Resolve(_FetchUsers)]
 
 
-def test_render_pep563_module_issues_one_bulk_call() -> None:
+@pytest.mark.anyio
+async def test_render_pep563_module_issues_one_bulk_call() -> None:
     """Full plan → bulk-fetch → merge through a PEP 563-declared model + handler.
 
     The ``Resolve(_FetchUsers)`` field and the ``_FetchUsers`` entity query are
@@ -79,7 +80,8 @@ def test_render_pep563_module_issues_one_bulk_call() -> None:
         return [{'id': 1, 'owner': 10}, {'id': 2, 'owner': 20}, {'id': 3, 'owner': 10}]
 
     executor = app.finalize()()
-    results = asyncio.run(executor.fetch(_FetchTeams()))
+
+    results = await executor.fetch(_FetchTeams())
 
     assert _db_calls == [frozenset({10, 20})]
     assert [row.owner for row in results] == [
@@ -126,5 +128,15 @@ def test_finalize_picks_up_pep563_depends_param() -> None:
     depends = get_args(dep_param.annotation)[1]
     assert depends.dependency is _make_marker
 
+
+@pytest.mark.anyio
+async def test_fetch_injects_pep563_dependency() -> None:
+    app = FastBFF()
+    app.queries(_FetchMarked)(_fetch_marked)
+    provide_query_executor = app.finalize()
+    (dep_param,) = signature(provide_query_executor).parameters.values()
     executor = provide_query_executor(**{dep_param.name: _Marker(value='injected')})
-    assert asyncio.run(executor.fetch(_FetchMarked())) == 'injected'
+
+    result = await executor.fetch(_FetchMarked())
+
+    assert result == 'injected'

@@ -1,7 +1,7 @@
 """Tests for ``QueryRouter`` registration semantics and type checking."""
 
-import asyncio
 from dataclasses import dataclass
+from inspect import signature
 from typing import Annotated
 
 import pytest
@@ -32,50 +32,42 @@ class _FetchAllEntities(Query[list[_Entity]]):
 
 
 def test_query_type_registered_in_app(app) -> None:
-    # Arrange
     @app.queries
     def fetch_plain(query_args: _FetchPlainQuery) -> _PlainResult:
         return _PlainResult(value=query_args.key)
 
-    # Act
     annotation = app.get_annotation_by_query_type(_FetchPlainQuery)
 
-    # Assert
     assert annotation is not None
     assert annotation.query_type is _FetchPlainQuery
 
 
 def test_return_type_mismatch_raises(query_router) -> None:
-    # Arrange & Act & Assert
-    with pytest.raises(QueryRegistrationError, match='return type.*does not match'):
+    def fetch_plain(query_args: _FetchPlainQuery) -> _Entity:
+        return _Entity(value='wrong')
 
-        @query_router.queries
-        def fetch_plain(query_args: _FetchPlainQuery) -> _Entity:
-            return _Entity(value='wrong')
+    with pytest.raises(QueryRegistrationError, match='return type.*does not match'):
+        query_router.queries(fetch_plain)
 
 
 def test_parameterless_handler_bound_via_decorator_factory(app) -> None:
-    # Arrange
     @app.queries(_FetchAllEntities)
     def fetch_all_entities() -> list[_Entity]:
         return [_Entity(value='a'), _Entity(value='b')]
 
-    # Act
     annotation = app.get_annotation_by_query_type(_FetchAllEntities)
 
-    # Assert
     assert annotation.query_type is _FetchAllEntities
     assert annotation.query_param_name is None
 
 
-@pytest.mark.parametrize('registrar_type', [FastBFF, QueryRouter])
-@pytest.mark.parametrize('handler_kind', ['sync', 'async', 'dependencies_only'])
-def test_handler_without_query_type_fails_registration_and_can_be_corrected(
-    registrar_type: type[FastBFF] | type[QueryRouter],
-    handler_kind: str,
-) -> None:
-    registrar = registrar_type()
+@pytest.fixture(params=[FastBFF, QueryRouter])
+def registrar(request) -> FastBFF | QueryRouter:
+    return request.param()
 
+
+@pytest.fixture(params=['sync', 'async', 'dependencies_only'])
+def handler_without_query(request):
     def fetch_all() -> list[_Entity]:
         return []
 
@@ -88,62 +80,65 @@ def test_handler_without_query_type_fails_registration_and_can_be_corrected(
     def fetch_all_with_dependency(value: Annotated[str, Depends(get_value)]) -> list[_Entity]:
         return [_Entity(value=value)]
 
-    handler = {
+    return {
         'sync': fetch_all,
         'async': fetch_all_async,
         'dependencies_only': fetch_all_with_dependency,
-    }[handler_kind]
+    }[request.param]
 
+
+def test_handler_without_query_type_reports_how_to_register_it(registrar, handler_without_query) -> None:
     with pytest.raises(QueryRegistrationError, match='no Query parameter') as error:
-        registrar.queries(handler)
+        registrar.queries(handler_without_query)
 
     message = str(error.value)
-    assert handler.__name__ in message
+    assert handler_without_query.__name__ in message
     assert '@app.queries(QueryType)' in message
     assert '@router.queries(QueryType)' in message
 
-    # Failed registration must not leave a function behind that blocks retry.
-    assert registrar.queries(_FetchAllEntities)(handler) is handler
+
+def test_rejected_handler_can_be_registered_with_an_explicit_query_type(registrar, handler_without_query) -> None:
+    with pytest.raises(QueryRegistrationError):
+        registrar.queries(handler_without_query)
     app = registrar if isinstance(registrar, FastBFF) else FastBFF()
+
+    registered = registrar.queries(_FetchAllEntities)(handler_without_query)
     if isinstance(registrar, QueryRouter):
         app.include_router(registrar)
     annotation = app.get_annotation_by_query_type(_FetchAllEntities)
-    assert annotation.original_func is handler
+
+    assert registered is handler_without_query
+    assert annotation.original_func is handler_without_query
     assert annotation.query_param_name is None
 
 
-def test_parameterless_fetch_via_query_executor(app, query_executor) -> None:
-    # Arrange
+@pytest.mark.anyio
+async def test_parameterless_fetch_via_query_executor(app, query_executor) -> None:
     @app.queries(_FetchAllEntities)
     def fetch_all_entities() -> list[_Entity]:
         return [_Entity(value='a'), _Entity(value='b')]
 
-    # Act
-    result = asyncio.run(query_executor.fetch(_FetchAllEntities()))
+    result = await query_executor.fetch(_FetchAllEntities())
 
-    # Assert
     assert result == [_Entity(value='a'), _Entity(value='b')]
 
 
 def test_explicit_query_type_mismatch_raises(query_router) -> None:
-    # Arrange & Act & Assert
-    with pytest.raises(QueryRegistrationError, match='explicit query type.*does not match'):
+    def mismatched(query_args: _FetchPlainQuery) -> _PlainResult:
+        return _PlainResult(value=query_args.key)
 
-        @query_router.queries(_FetchAllEntities)
-        def mismatched(query_args: _FetchPlainQuery) -> _PlainResult:
-            return _PlainResult(value=query_args.key)
+    with pytest.raises(QueryRegistrationError, match='explicit query type.*does not match'):
+        query_router.queries(_FetchAllEntities)(mismatched)
 
 
 def test_router_raises_on_duplicate_query_function(query_router) -> None:
     """Re-registering the same function as a query on a single router raises."""
 
-    # Arrange
     def fetch_plain(query_args: _FetchPlainQuery) -> _PlainResult:
         return _PlainResult(value=query_args.key)
 
     query_router.queries(fetch_plain)
 
-    # Act & Assert
     with pytest.raises(QueryRegistrationError, match='Duplicate @queries registration'):
         query_router.queries(fetch_plain)
 
@@ -151,22 +146,19 @@ def test_router_raises_on_duplicate_query_function(query_router) -> None:
 def test_async_query_handler_registers(query_router) -> None:
     """`async def` handlers register fine — the executor awaits them at fetch time."""
 
-    @query_router.queries
     async def fetch_plain(query_args: _FetchPlainQuery) -> _PlainResult:
         return _PlainResult(value=query_args.key)
+
+    query_router.queries(fetch_plain)
 
     assert query_router.query_annotations[_FetchPlainQuery].original_func is fetch_plain
 
 
-def test_rejected_handler_does_not_change_dependencies_or_provider(app):
-    from inspect import signature
-
+@pytest.fixture()
+def conflicting_handler(app):
     @app.queries(_FetchAllEntities)
     def fetch_all() -> list[_Entity]:
         return []
-
-    provider = app.finalize()
-    assert not signature(provider).parameters
 
     def value() -> str:
         return 'v'
@@ -174,20 +166,37 @@ def test_rejected_handler_does_not_change_dependencies_or_provider(app):
     def conflict(dep: Annotated[str, Depends(value)]) -> list[_Entity]:
         return [_Entity(dep)]
 
-    with pytest.raises(QueryRegistrationError, match='query type'):
-        app.queries(_FetchAllEntities)(conflict)
+    return conflict
 
-    assert app.finalize() is provider
+
+def test_rejected_handler_does_not_change_dependencies_or_provider(app, conflicting_handler):
+    provider = app.finalize()
+
+    with pytest.raises(QueryRegistrationError, match='query type'):
+        app.queries(_FetchAllEntities)(conflicting_handler)
+    current = app.finalize()
+
+    assert current is provider
+    assert not signature(current).parameters
     assert len(app.query_annotations) == 1
 
-    class Other(Query[list[_Entity]]):
+
+def test_rejected_handler_can_register_its_dependency_on_another_query(app, conflicting_handler):
+    class _Other(Query[list[_Entity]]):
         pass
 
-    app.queries(Other)(conflict)
-    assert len(signature(app.finalize()).parameters) == 1
+    app.finalize()
+    with pytest.raises(QueryRegistrationError, match='query type'):
+        app.queries(_FetchAllEntities)(conflicting_handler)
+
+    app.queries(_Other)(conflicting_handler)
+    provider = app.finalize()
+
+    assert len(signature(provider).parameters) == 1
 
 
-def test_rejected_router_merge_is_atomic_even_when_last_item_conflicts(app, query_router):
+@pytest.fixture()
+def conflicting_router(app, query_router):
     @app.queries(_FetchAllEntities)
     def original() -> list[_Entity]:
         return []
@@ -200,14 +209,31 @@ def test_rejected_router_merge_is_atomic_even_when_last_item_conflicts(app, quer
     def conflict() -> list[_Entity]:
         return []
 
+    return query_router, fresh
+
+
+def test_rejected_router_merge_is_atomic_even_when_last_item_conflicts(app, conflicting_router):
+    router, _ = conflicting_router
+    view = app.query_annotations
+    provider = app.finalize()
+
+    with pytest.raises(QueryRegistrationError, match='query type'):
+        app.include_router(router)
+    current = app.finalize()
+
+    assert list(view) == [_FetchAllEntities]
+    assert current is provider
+
+
+def test_direct_registration_after_a_rejected_merge_invalidates_the_provider(app, conflicting_router):
+    router, fresh = conflicting_router
     view = app.query_annotations
     provider = app.finalize()
     with pytest.raises(QueryRegistrationError, match='query type'):
-        app.include_router(query_router)
-    assert list(view) == [_FetchAllEntities]
-    assert app.finalize() is provider
+        app.include_router(router)
 
-    # Direct registration through the app router must also invalidate the provider.
     app.router.queries(fresh)
+    current = app.finalize()
+
     assert _FetchPlainQuery in view
-    assert app.finalize() is not provider
+    assert current is not provider
