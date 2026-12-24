@@ -1,6 +1,6 @@
 [project]
 name = "fastbff"
-version = "0.4.0"
+version = "0.5.0"
 description = "Typed queries, batched relations and request-local caching for Pydantic and FastAPI."
 readme = "README.md"
 requires-python = ">=3.12"
