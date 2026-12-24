@@ -22,6 +22,8 @@ Branch `feature/tree-traversal` starts at `master` commit `1cb6423`
   at registration and expose the path in the execution plan.
 - [x] T5 Check the public APIs, FastAPI examples, package and compatibility
   matrix. Document execution order, migration implications and limits.
+- [x] T6 Preserve semantic ID checks on inherited and collected values.
+- [ ] T7 Verify repeated input rows and deep recursive trees.
 
 ### Tree traversal decisions and evidence
 
@@ -107,6 +109,15 @@ Both local archives contained the same 44 package files. All eight
 README tests passed against an isolated wheel without SQLAlchemy.
 Replaying the four comparison scenarios confirmed the change from two
 sibling batches to one, with matching responses and no new dependencies.
+
+#### T6 · Preserve semantic IDs between levels
+
+New regression cases exposed three paths that accepted an unrelated ID
+by reducing both declarations to integers. Verify homogeneous collection
+elements before inheritance or collection. Inherited IDs must also agree
+on collection depth. Heterogeneous tuple keys still support a single
+lookup using all components. All 37 inheritance and collection tests
+passed on the locked, minimum and newer environments.
 
 ## Field composition · 2026-12-24
 

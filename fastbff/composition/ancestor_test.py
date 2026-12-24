@@ -290,16 +290,17 @@ def test_ancestor_requires_a_field_name(bad):
     error.match('field name')
 
 
-def test_conflicting_semantic_ids_fail_before_inheriting():
+@pytest.mark.parametrize('many', [False, True])
+def test_conflicting_semantic_ids_fail_before_inheriting(many):
     # Arrange
     parent_id = NewType('ParentId', int)
     other_id = NewType('OtherId', int)
 
     class _Leaf(BaseModel):
-        parent: Annotated[other_id, Ancestor('id')]
+        parent: Annotated[list[other_id] if many else other_id, Ancestor('id')]
 
     class _Root(BaseModel):
-        id: parent_id
+        id: list[parent_id] if many else parent_id
         leaf: _Leaf
 
     # Act
@@ -308,6 +309,66 @@ def test_conflicting_semantic_ids_fail_before_inheriting():
 
     # Assert
     error.match(r'_Leaf.parent.*OtherId.*_Root.id.*ParentId')
+
+
+def test_inherited_semantic_ids_must_preserve_the_collection_shape():
+    # Arrange
+    team_id = NewType('TeamId', int)
+
+    class _Leaf(BaseModel):
+        team: Annotated[team_id, Ancestor('teams')]
+
+    class _Root(BaseModel):
+        teams: list[team_id]
+        leaf: _Leaf
+
+    # Act
+    with pytest.raises(ResolveRegistrationError) as error:
+        classify_render(_Root)
+
+    # Assert
+    error.match('_Leaf.team.*_Root.teams.*collection depth')
+
+
+@pytest.mark.anyio
+async def test_composite_ancestor_key_keeps_its_components_for_a_single_lookup(app):
+    # Arrange
+    team_id = NewType('TeamId', int)
+    user_id = NewType('UserId', int)
+    pair = tuple[team_id, user_id]
+    batches = []
+
+    class _Roles(EntityQuery[pair, str]):
+        ids: frozenset[pair]
+
+    class _Leaf(BaseModel):
+        key: Annotated[pair, Ancestor()]
+        role: Annotated[str, Resolve(_Roles, source='key')]
+
+    class _Root(BaseModel):
+        key: pair
+        leaf: _Leaf
+
+    class _Read(Query[_Root]):
+        pass
+
+    @app.queries
+    async def roles(q: _Roles) -> dict[pair, str]:
+        batches.append(q.ids)
+        return dict.fromkeys(q.ids, 'admin')
+
+    @app.queries(_Read)
+    async def read() -> dict:
+        return {'key': (1, 2), 'leaf': {}}
+
+    executor = app.executor_for(_Read)()
+
+    # Act
+    result = await executor.fetch(_Read())
+
+    # Assert
+    assert result.leaf.role == 'admin'
+    assert batches == [{(1, 2)}]
 
 
 @pytest.mark.parametrize('many', [False, True])

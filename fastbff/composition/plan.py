@@ -246,6 +246,7 @@ def _ancestor_keys(plan: RenderPlan) -> dict[tuple[Model, str], FieldKey]:
     for model, inherited in plan.inherited.items():
         for item in inherited.values():
             label = f'{model.__name__}.{item.name}'
+            expected_depth, expected = _collection_shape(model.model_fields[item.name].annotation)
             todo = [model]
             seen = set()
             while todo:
@@ -265,13 +266,11 @@ def _ancestor_keys(plan: RenderPlan) -> dict[tuple[Model, str], FieldKey]:
                             f'{label} cannot inherit {parent.__name__}.{item.source} before its children finish.'
                         )
                     else:
-                        expected = _unwrap(model.model_fields[item.name].annotation)
-                        actual = _unwrap(parent.model_fields[item.source].annotation)
-                        if isinstance(expected, NewType) and isinstance(actual, NewType) and expected is not actual:
-                            raise ResolveRegistrationError(
-                                f'{label} requires {expected.__name__}, but {parent.__name__}.{item.source} '
-                                f'declares {actual.__name__}.'
-                            )
+                        source = f'{parent.__name__}.{item.source}'
+                        depth, actual = _collection_shape(parent.model_fields[item.source].annotation)
+                        _check_semantic_ids(label, expected, source, actual)
+                        if isinstance(expected, NewType) and expected is actual and depth != expected_depth:
+                            raise ResolveRegistrationError(f'{label} and {source} must agree on ID collection depth.')
                         keys[parent, item.source] = FieldKey.bind(parent, item.source)
     return keys
 
@@ -344,18 +343,32 @@ def _resolved_hint(model: Model, name: str, hints: dict[str, Any]) -> Any:
 
 
 def _collection_shape(annotation: Any) -> tuple[int, Any]:
+    """Count collection layers and identify the innermost homogeneous type."""
     depth = 0
+    annotation = _unwrap(annotation)
     while True:
+        if get_origin(annotation) is tuple:
+            args = get_args(annotation)
+            if len(args) > 1 and args[-1] is not ... and any(arg != args[0] for arg in args[1:]):
+                return depth + 1, Any  # A composite key does not have a single semantic type.
         many, annotation = _field_target(annotation)
         if not many:
             return depth, annotation
         depth += 1
 
 
+def _check_semantic_ids(label: str, expected: Any, source: str, actual: Any) -> None:
+    if isinstance(expected, NewType) and isinstance(actual, NewType) and expected is not actual:
+        raise ResolveRegistrationError(
+            f'{label} requires {expected.__name__}, but {source} declares {actual.__name__}.'
+        )
+
+
 def _compile_collection(model: Model, name: str, marker: Collect) -> Derivation:
     """Resolve Python field names once. The first field is also a local calculation dependency."""
     label = f'{model.__name__}.{name}'
-    if not _field_target(model.model_fields[name].annotation)[0]:
+    levels, expected = _collection_shape(model.model_fields[name].annotation)
+    if not levels:
         raise ResolveRegistrationError(f'{label} needs a collection type for Collect({marker.path!r}).')
     current: Any = model
     segments = []
@@ -371,6 +384,7 @@ def _compile_collection(model: Model, name: str, marker: Collect) -> Derivation:
             depth, target = _collection_shape(_resolved_hint(current, part, {}))
         current = target
         segments.append(Segment(key, depth))
+    _check_semantic_ids(label, expected, marker.path, current)
     path = CollectionPath(marker.path, tuple(segments))
     first = segments[0].key
     return Derivation(FieldKey.bind(model, name), 'collect', path, (Argument(first.name, first, False),))

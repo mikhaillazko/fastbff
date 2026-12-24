@@ -1,6 +1,7 @@
 """Collection reads completed child values by declared names in response order."""
 
 from typing import Annotated
+from typing import NewType
 from typing import TypedDict
 
 import pytest
@@ -286,3 +287,24 @@ def test_collect_and_derive_participate_in_the_same_cycle_check():
 
     # Assert
     error.match('Cyclic.*items.*labels.*items')
+
+
+@pytest.mark.parametrize('many', [False, True])
+def test_collect_cannot_relabel_descendants_with_an_unrelated_semantic_id(many):
+    # Arrange
+    team_id = NewType('TeamId', int)
+    owner_id = NewType('OwnerId', int)
+
+    class _TicketRow(BaseModel):
+        team: list[team_id] | None if many else team_id
+
+    class _Board(BaseModel):
+        tickets: list[_TicketRow]
+        owners: Annotated[list[owner_id], Collect('tickets.team')]
+
+    # Act
+    with pytest.raises(ResolveRegistrationError) as error:
+        classify_render(_Board)
+
+    # Assert
+    error.match(r'_Board.owners.*OwnerId.*tickets.team.*TeamId')

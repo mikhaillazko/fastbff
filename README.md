@@ -152,6 +152,8 @@ If both declarations are semantic IDs and disagree, provider compilation
 raises `ResolveRegistrationError` with the field, column and loader.
 FastBFF follows string validation aliases and nested typed rows. Plain
 integers and untyped mappings keep the regular key normalization rules.
+The same check applies when `Ancestor` and `Collect` pass semantic IDs
+between model fields, including elements of homogeneous collections.
 The check compares annotations. It cannot detect mislabeled integer values.
 
 ### How relations work
