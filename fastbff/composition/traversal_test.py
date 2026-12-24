@@ -8,6 +8,8 @@ from pydantic import BaseModel
 from pydantic import Field
 from pydantic import ValidationError
 
+from fastbff import Ancestor
+from fastbff import Collect
 from fastbff import Derive
 from fastbff import EntityQuery
 from fastbff import FastBFF
@@ -16,6 +18,8 @@ from fastbff import Resolve
 from fastbff import ResolveError
 from fastbff import ResolveEvent
 from fastbff import profile
+from fastbff.resolve import apply_render
+from fastbff.resolve import classify_render
 from fastbff.resolve import render
 
 
@@ -34,6 +38,40 @@ class _Board(BaseModel):
 
 class _ReadBoard(Query[_Board]):
     pass
+
+
+def _height(child_heights: list[int]) -> int:
+    return 1 + max(child_heights, default=0)
+
+
+class _Node(BaseModel):
+    number: int
+    parent: Annotated[int | None, Ancestor('number')] = None
+    children: list['_Node']
+    child_heights: Annotated[list[int], Collect('children.height')]
+    height: Annotated[int, Derive(_height)]
+
+
+@pytest.mark.anyio
+async def test_raw_tree_traversal_does_not_depend_on_the_python_call_stack(query_executor):
+    # Arrange
+    plan = classify_render(_Node)
+    depth = 1_100
+    raw = {'number': depth, 'children': []}
+    for i in reversed(range(depth)):
+        raw = {'number': i, 'children': [raw]}
+
+    # Act
+    root = await apply_render(raw, plan, query_executor)
+    leaf = root
+    for _ in range(depth):
+        leaf = leaf['children'][0]
+
+    # Assert
+    assert root['height'] == depth + 1
+    assert leaf['parent'] == depth - 1
+    assert leaf['height'] == 1
+    assert 'height' not in raw
 
 
 @pytest.fixture(params=[False, True], ids=['sequential', 'parallel'])
@@ -71,6 +109,75 @@ async def test_two_lists_share_one_owner_lookup_and_preserve_both_paths(board):
     assert raw['open'][1] == {'owner_id': 2}
     assert batches == [{1, 2, 3}]
     assert trace.calls_for(_Owners) == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('iterator', ['children', 'keys', 'calculation', 'ancestor'])
+async def test_a_shared_iterator_can_be_read_under_two_parents(app, iterator):
+    # Arrange
+    def caption(team: str, tags: list[str]) -> str:
+        return f'{team} / {", ".join(tags)}'
+
+    class _Item(BaseModel):
+        team: Annotated[str, Ancestor('name')]
+        labels: Annotated[list[str], Ancestor()]
+        owners: Annotated[list[str], Resolve(_Owners, source='ids')]
+        label: Annotated[str, Derive(caption)]
+
+    class _Team(BaseModel):
+        name: str
+        labels: list[str]
+        tickets: list[_Item]
+
+    @app.queries
+    async def owners(q: _Owners) -> dict[int, str]:
+        return {key: f'owner-{key}' for key in q.ids}
+
+    def source(name, values):
+        return iter(values) if iterator == name else values
+
+    ticket = {'ids': source('keys', [4, 4]), 'tags': source('calculation', ['urgent'])}
+    shared = {'tickets': source('children', [ticket]), 'labels': source('ancestor', ['active'])}
+    rows = [dict(shared, name='Blue'), dict(shared, name='Red')]
+    executor = app.executor_for(_Owners)()
+
+    # Act
+    results = await render(_Team, rows, executor)
+
+    # Assert
+    assert [len(row.tickets) for row in results] == [1, 1]
+    assert [row.tickets[0].label for row in results] == ['Blue / urgent', 'Red / urgent']
+    assert all(row.tickets[0].owners == ['owner-4', 'owner-4'] for row in results)
+    assert all(row.tickets[0].labels == row.labels == ['active'] for row in results)
+
+
+@pytest.mark.anyio
+async def test_nested_iterator_failure_identifies_the_branch(query_executor):
+    # Arrange
+    def broken():
+        yield 1
+        raise LookupError('lost connection')
+
+    def count(ids: list[int]) -> int:
+        return len(ids)
+
+    class _Totals(BaseModel):
+        size: Annotated[int, Derive(count)]
+
+    class _Summary(BaseModel):
+        active: _Totals
+        inactive: _Totals
+
+    raw = {'active': {'ids': [2]}, 'inactive': {'ids': broken()}}
+
+    # Act
+    with pytest.raises(LookupError) as error:
+        await render(_Summary, [raw], query_executor)
+
+    # Assert
+    error.match('lost connection')
+    assert 'While resolving _Summary.inactive.' in error.value.__notes__
+    assert 'While resolving _Summary.active.' not in error.value.__notes__
 
 
 @pytest.mark.anyio

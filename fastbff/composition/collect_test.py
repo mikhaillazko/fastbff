@@ -147,7 +147,8 @@ async def test_collect_through_a_resolved_list_uses_the_validated_models_without
 
 
 @pytest.mark.anyio
-async def test_raw_one_shot_collections_replay_for_two_readers_and_validation(app):
+@pytest.mark.parametrize('occurrences', [1, 2])
+async def test_raw_one_shot_collections_replay_for_two_readers_and_validation(app, occurrences):
     # Arrange
     class _Group(BaseModel):
         labels: list[str] = Field(validation_alias='tags')
@@ -165,7 +166,7 @@ async def test_raw_one_shot_collections_replay_for_two_readers_and_validation(ap
 
     @app.queries(_Get)
     async def read() -> dict:
-        return {'groups': iter([group])}
+        return {'groups': iter([group] * occurrences)}
 
     executor = app.executor_for(_Get)()
 
@@ -173,7 +174,8 @@ async def test_raw_one_shot_collections_replay_for_two_readers_and_validation(ap
     item = await executor.fetch(_Get())
 
     # Assert
-    assert item.groups[0].labels == item.first == item.second == ['first', 'second']
+    assert item.first == item.second == ['first', 'second'] * occurrences
+    assert [child.labels for child in item.groups] == [['first', 'second']] * occurrences
     assert group['tags'] is tags
 
 

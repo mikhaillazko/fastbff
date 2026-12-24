@@ -23,7 +23,7 @@ Branch `feature/tree-traversal` starts at `master` commit `1cb6423`
 - [x] T5 Check the public APIs, FastAPI examples, package and compatibility
   matrix. Document execution order, migration implications and limits.
 - [x] T6 Preserve semantic ID checks on inherited and collected values.
-- [ ] T7 Verify repeated input rows and deep recursive trees.
+- [x] T7 Verify repeated input rows and deep recursive trees.
 
 ### Tree traversal decisions and evidence
 
@@ -118,6 +118,27 @@ elements before inheritance or collection. Inherited IDs must also agree
 on collection depth. Heterogeneous tuple keys still support a single
 lookup using all components. All 37 inheritance and collection tests
 passed on the locked, minimum and newer environments.
+
+#### T7 · Replay iterator inputs within one traversal
+
+A reused iterator produced an empty second branch in five regression
+cases. Keep one snapshot per consumed iterator for that traversal only.
+This applies to child lists, relation keys, calculation inputs, ancestor
+values and collected descendants. Each row still has its own output
+mapping. A failing nested iterator now identifies the affected branch.
+
+A raw chain of 1,101 nodes passed through both traversal directions.
+Final Pydantic validation has separate recursion limits. A local
+reference check with seed 2471 compared 250 generated pages in each
+execution mode, including aliases of shared rows, missing IDs and children
+at different depths. All responses and 1,503 loader calls per mode
+matched, including the three-key limit and cached repeat reads.
+
+All 494 tests passed on locked Python 3.12, 3.13 and 3.14 and on the
+newer stack. The minimum stack passed 487 with 7 expected skips.
+Coverage on locked 3.12 was 96.34%. Both rebuilt archives contained
+45 package files. The wheel passed all eight README tests without
+SQLAlchemy, the generated page check and the four comparison scenarios.
 
 ## Field composition · 2026-12-24
 

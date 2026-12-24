@@ -2,7 +2,6 @@
 
 import asyncio
 from collections.abc import Callable
-from collections.abc import Iterator
 from collections.abc import Mapping
 from collections.abc import Sequence
 from contextlib import nullcontext
@@ -11,15 +10,14 @@ from typing import Protocol
 
 from pydantic import BaseModel
 
+from fastbff.composition.inputs import is_collection
 from fastbff.composition.plan import RenderPlan
 from fastbff.composition.plan import Resolve
 from fastbff.composition.plan import ResolveField
 from fastbff.composition.plan import classify_render
 from fastbff.composition.traversal import Batch
 from fastbff.composition.traversal import Branch
-from fastbff.composition.traversal import Row
 from fastbff.composition.traversal import batches
-from fastbff.composition.traversal import is_collection
 from fastbff.events import Observer
 from fastbff.events import ResolveEvent
 from fastbff.exceptions import ResolveError
@@ -87,19 +85,18 @@ async def _resolve_level(groups: list[Batch], executor: ResolutionContext) -> No
         task.result()  # A child may have cancelled itself.
 
 
-def _collect(field: ResolveField, rows: list[Row], normalize: Callable[[Any], Any]) -> tuple[list[Any], set[Any]]:
+def _collect(field: ResolveField, branch: Branch, normalize: Callable[[Any], Any]) -> tuple[list[Any], set[Any]]:
     keys: list[Any] = []
     ids: set[Any] = set()
-    for node in rows:
+    for node in branch.rows:
         row = node.values
         source = field.source_key(row)
         raw = row.get(source)
         if field.many_keys:
             if raw is not None and not is_collection(raw):
                 raise ResolveError(f'{field.name} requires a collection of relation keys.')
-            if isinstance(raw, Iterator):
-                # Another relation or a local field may read the same iterator.
-                raw = row[source] = tuple(raw)
+            if raw is not None:
+                raw = row[source] = branch.snapshots.replay(raw)
             items = [normalize(key) for key in raw if key is not None] if raw is not None else []
             ids.update(items)
             keys.append(items)
@@ -122,7 +119,7 @@ async def _render_resolve(batch: Batch, executor: ResolutionContext) -> None:
     ids: set[Any] = set()
     for branch, item in batch:
         try:
-            keys, distinct = _collect(item, branch.rows, normalize)
+            keys, distinct = _collect(item, branch, normalize)
         except Exception as exc:
             branch.annotate(exc, item.name)
             raise

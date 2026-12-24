@@ -172,6 +172,11 @@ The renderer fills copies of the rows, then runs calculations from the
 leaves up. A parent can aggregate completed children. Already constructed
 DTOs skip relation loading. Keep raw input trees finite. Each separate
 query result has its own traversal and validation boundary.
+FastBFF snapshots one-shot iterators consumed during composition so
+multiple branches can read them in the same traversal. Supply fresh
+iterators for a new query result. The traversal uses an explicit stack
+of levels for calculations. Final model validation still follows
+Pydantic's recursion limits.
 
 - `Resolve(FetchUsers)` targets a registered entity query. Its only required
   input can be the ID collection. Keys are normalized to the entity key type

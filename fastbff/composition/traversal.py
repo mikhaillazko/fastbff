@@ -1,6 +1,5 @@
 """Keep the identity, order and ancestry of raw rows while visiting a level at a time."""
 
-from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -8,6 +7,8 @@ from dataclasses import field
 from typing import Any
 
 from fastbff.composition.derive import capture_inputs
+from fastbff.composition.inputs import Snapshots
+from fastbff.composition.inputs import is_collection
 from fastbff.composition.keys import Model
 from fastbff.composition.plan import AncestorField
 from fastbff.composition.plan import NestedField
@@ -15,10 +16,6 @@ from fastbff.composition.plan import RenderPlan
 from fastbff.composition.plan import ResolveField
 from fastbff.events import add_context
 from fastbff.exceptions import ResolveError
-
-
-def is_collection(value: Any) -> bool:
-    return isinstance(value, Iterable) and not isinstance(value, (str, bytes, Mapping))
 
 
 @dataclass(slots=True, eq=False)
@@ -37,6 +34,7 @@ class Branch:
 
     model: Model
     path: tuple[str, ...] = ()
+    snapshots: Snapshots = field(default_factory=Snapshots)
     rows: list[Row] = field(default_factory=list)
     columns: dict[str, list[Any]] = field(default_factory=dict)
     inputs: list[dict[str, Any]] = field(default_factory=list)
@@ -59,7 +57,7 @@ class Branch:
             return None
         if not is_collection(value):
             raise ResolveError(f'{name} requires a collection of nested rows.')
-        return [self.add(item, parent) for item in value]
+        return [self.add(item, parent) for item in self.snapshots.replay(value)]
 
     def annotate(self, error: Exception, name: str | None = None) -> None:
         if name is not None:
@@ -67,7 +65,18 @@ class Branch:
         for step in reversed(self.path):
             add_context(error, f'While resolving {step}.')
 
-    def inherit(self, plan: RenderPlan) -> None:
+    def prepare(self, plan: RenderPlan) -> None:
+        """Bind ancestor fields and preserve raw calculation inputs before resolving this level."""
+        try:
+            self._inherit(plan)
+            steps = plan.derivations.get(self.model)
+            if steps:
+                self.inputs = [capture_inputs(steps, row.values, self.snapshots) for row in self.rows]
+        except Exception as exc:
+            self.annotate(exc)
+            raise
+
+    def _inherit(self, plan: RenderPlan) -> None:
         """Only declared ancestor fields may supply inputs to this level."""
         for destination, item in plan.inherited[self.model].items():
             for row in self.rows:
@@ -80,11 +89,7 @@ class Branch:
                     if source is not None:
                         key = source.key(parent.values)
                         if key in parent.values:
-                            value = parent.values[key]
-                            if isinstance(value, Iterator):
-                                # Multiple children and the final parent model read this input.
-                                value = parent.values[key] = tuple(value)
-                            row.values[destination] = value
+                            row.values[destination] = parent.values[key] = self.snapshots.replay(parent.values[key])
                         break
                     parent = parent.parent
 
@@ -92,7 +97,7 @@ class Branch:
         for item in plan.fields[self.model]:
             if not isinstance(item, NestedField):
                 continue
-            child = Branch(item.model, (*self.path, f'{self.model.__name__}.{item.name}'))
+            child = Branch(item.model, (*self.path, f'{self.model.__name__}.{item.name}'), self.snapshots)
             column = []
             try:
                 for row in self.rows:
@@ -131,7 +136,7 @@ class Branch:
         try:
             for row, inputs in zip(self.rows, self.inputs, strict=True):
                 for step in steps:
-                    step.apply(self.model, inputs, row.values)
+                    step.apply(self.model, inputs, row.values, self.snapshots)
         except Exception as exc:
             self.annotate(exc)
             raise
@@ -145,10 +150,7 @@ def batches(plan: RenderPlan, level: list[Branch]) -> list[Batch]:
     result: list[Batch] = []
     shared: dict[type, Batch] = {}
     for branch in level:
-        branch.inherit(plan)
-        steps = plan.derivations.get(branch.model)
-        if steps:
-            branch.inputs = [capture_inputs(steps, row.values) for row in branch.rows]
+        branch.prepare(plan)
         for group in plan.groups[branch.model]:
             if isinstance(group, NestedField):
                 continue
