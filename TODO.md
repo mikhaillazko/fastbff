@@ -5,6 +5,32 @@ review. Each item has a separate local commit. The entry for each decision
 records the reason, the behavior to expect and how it was checked. Follow
 `git log --oneline -- TODO.md` to see the sequence.
 
+## Tree traversal · 2026-12-24
+
+Branch `feature/tree-traversal` starts at `master` commit `1cb6423`
+(FastBFF 0.4.0). All 435 baseline tests passed on Python 3.12.
+
+- [x] T1 Measure how many owner lookups two sibling lists require and
+  establish a reproducible goal for traversal.
+- [ ] T2 Traverse nested rows breadth-first. Share eligible entity lookups
+  across sibling branches, then compute derived fields from the leaves up.
+- [ ] T3 Verify isolation, failures, retries, cycles, profiling and the
+  existing limits on batching across different row shapes.
+- [ ] T4 Support explicit ancestor inputs for child calculations and
+  parent aggregation over the completed children. Describe inputs in plans.
+- [ ] T5 Check the public APIs, FastAPI examples, package and compatibility
+  matrix. Document execution order, migration implications and limits.
+
+### Tree traversal decisions and evidence
+
+#### T1 · Establish a baseline
+
+Open tickets need owners 1 and 2, closed tickets need 2 and 3. The 0.4.0
+renderer issued two calls in both modes. Resolve the union in one call
+inside a single response plan. Keep batching local to the executor and
+preserve validation and cache boundaries between independent queries.
+The baseline uses synthetic examples. No new runtime dependency is needed.
+
 ## Field composition · 2026-12-24
 
 Branch `feature/field-composition` starts at `master` commit `f429dfd`.
