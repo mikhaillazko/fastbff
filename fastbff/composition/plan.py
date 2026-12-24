@@ -105,7 +105,7 @@ def _can_batch(query: type) -> bool:
     return not any(hasattr(m, 'min_length') or hasattr(m, 'max_length') for m in ids.metadata)
 
 
-def _field_groups(fields: tuple[ResolveField | NestedField, ...]) -> tuple[FieldGroup, ...]:
+def _field_groups(fields: tuple[ResolveField | NestedField, ...], batchable: frozenset[type]) -> tuple[FieldGroup, ...]:
     """Only ID-only queries can share a batch without evaluating extra defaults."""
     groups: list[NestedField | list[ResolveField]] = []
     by_query: dict[type, list[ResolveField]] = {}
@@ -114,7 +114,7 @@ def _field_groups(fields: tuple[ResolveField | NestedField, ...]) -> tuple[Field
             groups.append(item)
             continue
         query = item.resolve.query_type
-        if query is not None and _can_batch(query):
+        if query is not None and query in batchable:
             if query not in by_query:
                 by_query[query] = []
                 groups.append(by_query[query])
@@ -174,6 +174,7 @@ class RenderPlan:
     fields: Mapping[Model, tuple[ResolveField | NestedField, ...]]
     derivations: Mapping[Model, tuple[Derivation, ...]] = field(default_factory=lambda: MappingProxyType({}))
     groups: Mapping[Model, tuple[FieldGroup, ...]] = field(init=False, repr=False)
+    batchable: frozenset[type] = field(init=False, repr=False)
     private_inputs: Mapping[Model, frozenset[str]] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -181,7 +182,10 @@ class RenderPlan:
             model: _check_sources(model, items, self.derivations.get(model, ())) for model, items in self.fields.items()
         }
         object.__setattr__(self, 'private_inputs', MappingProxyType(private))
-        groups = {model: _field_groups(items) for model, items in self.fields.items()}
+        queries = {resolve.query_type for resolve in self.resolves() if resolve.query_type is not None}
+        batchable = frozenset(query for query in queries if _can_batch(query))
+        object.__setattr__(self, 'batchable', batchable)
+        groups = {model: _field_groups(items, batchable) for model, items in self.fields.items()}
         object.__setattr__(self, 'groups', MappingProxyType(groups))
 
     def resolves(self) -> Iterator[Resolve]:

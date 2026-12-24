@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Changed
+
+- Load relations breadth-first within each response. Compatible ID-only
+  queries now share a batch across nested branches at the same depth.
+  Parent relations run before child relations regardless of declaration
+  order. Calculations run from the leaves up.
+
 ## [0.4.0] - 2026-12-24
 
 ### Added

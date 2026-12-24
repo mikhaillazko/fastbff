@@ -158,12 +158,18 @@ The check compares annotations. It cannot detect mislabeled integer values.
 
 A provider compiles an immutable plan for its selected queries. It follows
 nested Pydantic fields, including recursive models, without attaching
-state to the DTO classes. At dispatch, each relation field collects its
-distinct keys across the page. Sibling fields on the same model that
-use the same ID-only entity query share a batch. For example, owners
-`{10, 20}` and reviewers `{20, 30}` load `{10, 20, 30}` once. The renderer
-substitutes results into copies of the rows. Nested rows batch at each level.
-Already constructed DTOs skip relation loading. Keep raw input trees finite.
+state to the DTO classes. At dispatch, FastBFF visits one depth of the raw
+response tree at a time. Relations on a parent run before relations on
+its children, even when the child field appears first in the model.
+Compatible fields using the same ID-only entity query share a batch
+across the page and across branches at that depth. For example, open
+tickets with owners `{10, 20}` and closed tickets with owners `{20, 30}`
+load `{10, 20, 30}` once. Each list keeps its own order and duplicates.
+
+The renderer fills copies of the rows, then runs calculations from the
+leaves up. A parent can aggregate completed children. Already constructed
+DTOs skip relation loading. Keep raw input trees finite. Each separate
+query result has its own traversal and validation boundary.
 
 - `Resolve(FetchUsers)` targets a registered entity query. Its only required
   input can be the ID collection. Keys are normalized to the entity key type

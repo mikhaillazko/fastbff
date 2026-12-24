@@ -83,7 +83,7 @@ async def test_back_edges_and_aliases_preserve_shared_rows_without_mutating_the_
     assert [row.owner for row in result] == ['1', '2']
     assert [row.children[0].parent.owner for row in result] == ['3', '3']
     assert result[0].children[0].parent.children == []
-    assert seen == [{3}, {1, 2}]  # children precede owner in declaration order
+    assert seen == [{1, 2}, {3}]  # Resolve the current depth before its children.
     assert page[0]['owner_id'] == 1
     assert not any(name.startswith('__fastbff_') for model in [Folder, Child] for name in vars(model))
 

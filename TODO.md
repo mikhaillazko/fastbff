@@ -12,7 +12,7 @@ Branch `feature/tree-traversal` starts at `master` commit `1cb6423`
 
 - [x] T1 Measure how many owner lookups two sibling lists require and
   establish a reproducible goal for traversal.
-- [ ] T2 Traverse nested rows breadth-first. Share eligible entity lookups
+- [x] T2 Traverse nested rows breadth-first. Share eligible entity lookups
   across sibling branches, then compute derived fields from the leaves up.
 - [ ] T3 Verify isolation, failures, retries, cycles, profiling and the
   existing limits on batching across different row shapes.
@@ -30,6 +30,22 @@ renderer issued two calls in both modes. Resolve the union in one call
 inside a single response plan. Keep batching local to the executor and
 preserve validation and cache boundaries between independent queries.
 The baseline uses synthetic examples. No new runtime dependency is needed.
+
+#### T2 · Batch a level at a time
+
+Snapshot the set of eligible query classes at plan compilation. Group
+their fields across the active paths at each depth. Keep separate column
+buffers so different fields and cardinalities cannot overwrite one another.
+Attach each copied row in its original position, including repeated uses of
+the same input under different parents. Retain the parent chain for cycle
+checks. Run calculations from the deepest level upwards. A recursive model
+test previously asserted that declaration order could load a grandchild
+before the root. It now checks the new parent-first order.
+
+All four new cases failed on 0.4.0. All 439 tests passed after the change,
+with 95.63% overall coverage. The original comparison also passed with
+only its expected batch count changed. Both modes loaded the three keys
+once and repeated reads required no additional loader calls.
 
 ## Field composition · 2026-12-24
 
