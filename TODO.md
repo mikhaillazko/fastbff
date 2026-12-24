@@ -14,7 +14,7 @@ Branch `feature/tree-traversal` starts at `master` commit `1cb6423`
   establish a reproducible goal for traversal.
 - [x] T2 Traverse nested rows breadth-first. Share eligible entity lookups
   across sibling branches, then compute derived fields from the leaves up.
-- [ ] T3 Verify isolation, failures, retries, cycles, profiling and the
+- [x] T3 Verify isolation, failures, retries, cycles, profiling and the
   existing limits on batching across different row shapes.
 - [ ] T4 Support explicit ancestor inputs for child calculations and
   parent aggregation over the completed children. Describe inputs in plans.
@@ -46,6 +46,18 @@ All four new cases failed on 0.4.0. All 439 tests passed after the change,
 with 95.63% overall coverage. The original comparison also passed with
 only its expected batch count changed. Both modes loaded the three keys
 once and repeated reads required no additional loader calls.
+
+#### T3 · Verify batch boundaries and failure handling
+
+Keep callable resolvers, opt-outs, constrained collections and queries
+with extra inputs independent, even when two branches share the same DTO.
+Two tenant defaults on the same ID produced different results as intended.
+A failed or cancelled second chunk left all three IDs available for retry.
+Each field kept its own event and error context. A failing parallel batch
+waited for sibling cleanup and prevented work at the next level.
+
+All 449 cases passed on the locked 3.12 and newer 3.14 environments.
+The minimum stack passed 442 with 7 FastAPI feature skips.
 
 ## Field composition · 2026-12-24
 
