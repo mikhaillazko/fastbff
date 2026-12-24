@@ -7,13 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## [0.5.0] - 2026-12-24
+
 ### Added
 
 - `Ancestor('name')` supplies a child field from the nearest enclosing
   model declaring `name`. Inherited values are available to lookups and
   calculations, and appear in `explain()`.
 - `Collect('sprints.tickets.label')` gathers completed descendant values
-  for each parent. Paths are checked at setup and can feed `Derive`.
+  for each parent without extra queries. Paths are checked at setup,
+  appear in `explain()` and can feed `Derive`.
+- FastBFF checks that semantic IDs agree when `Ancestor` and `Collect`
+  pass values between models.
 
 ### Changed
 
@@ -21,6 +26,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   queries now share a batch across nested branches at the same depth.
   Parent relations run before child relations regardless of declaration
   order. Calculations run from the leaves up.
+
+### Fixed
+
+- Multiple branches can read the same iterator within one traversal
+  without the first branch exhausting it for the others.
 
 ## [0.4.0] - 2026-12-24
 
@@ -194,6 +204,7 @@ APIs. See the [migration guide](docs/migration/0.2-to-0.3.md).
 
 - Initial public release.
 
+[0.5.0]: https://github.com/mikhaillazko/fastbff/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/mikhaillazko/fastbff/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/mikhaillazko/fastbff/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/mikhaillazko/fastbff/compare/v0.1.0...v0.2.0
