@@ -16,6 +16,8 @@ def quickstart(tmp_path_factory):
     code = section.split('```python\n', 1)[1].split('\n```', 1)[0]
     fields = section.split('### Calculate fields from other values\n', 1)[1]
     roster = fields.split('```python\n', 1)[1].split('\n```', 1)[0]
+    nested = fields.split('### Run a nested board through FastAPI\n', 1)[1]
+    board = nested.split('```python\n', 1)[1].split('\n```', 1)[0]
     projection = section.split('## Project one handler into different responses\n', 1)[1]
     routes = projection.split('```python\n', 1)[1].split('\n```', 1)[0]
     example = tmp_path_factory.mktemp('quickstart') / 'example.py'
@@ -23,7 +25,7 @@ def quickstart(tmp_path_factory):
     cards = discovery.split('```python\n', 1)[1].split('\n```', 1)[0]
     profiling = section.split('### Profile a request\n', 1)[1]
     check = profiling.split('```python\n', 1)[1].split('\n```', 1)[0]
-    example.write_text('\n\n'.join((code, roster, routes, cards, check)))
+    example.write_text('\n\n'.join((code, roster, board, routes, cards, check)))
     return runpy.run_path(str(example))
 
 
@@ -100,3 +102,25 @@ def test_readme_rosters_use_only_the_grouped_loader(quickstart, quickstart_clien
     ]
     assert trace.calls_for(loader) == 1
     assert quickstart['FetchUsers'] not in {query.query_type for query in plan.queries}
+
+
+def test_readme_board_batches_owners_and_collects_only_open_labels(quickstart, quickstart_client):
+    # Arrange
+    owners = quickstart['FetchUsers']
+    ticket = quickstart['Ticket']
+
+    # Act
+    with profile() as trace:
+        response = quickstart_client.get('/board')
+    board = response.json()
+    batches = trace.queries_for(ticket, 'owner')
+
+    # Assert
+    assert response.status_code == 200
+    assert board['open_labels'] == ['Support / user-10', 'Support / user-20']
+    assert [item['owner']['id'] for item in board['open']] == [10, 20]
+    assert [item['owner']['id'] for item in board['closed']] == [20, 30]
+    assert all('board' not in item and 'owner_id' not in item for item in board['open'] + board['closed'])
+    assert len(batches) == 1
+    assert batches[0].requested == 3
+    assert trace.calls_for(owners) == 1

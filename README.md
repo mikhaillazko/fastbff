@@ -310,6 +310,60 @@ function for business rules such as counting distinct owners. Both
 operations participate in the same dependency ordering and cycle checks.
 `explain()` shows both the collection path and the calculation inputs.
 
+### Run a nested board through FastAPI
+
+This example extends the quickstart. Open and closed tickets share an
+owner lookup. Each ticket inherits the board name, and the board gathers
+the finished labels from its open tickets.
+
+```python
+from pydantic import Field
+
+from fastbff import Ancestor
+from fastbff import Collect
+from fastbff import Derive
+
+
+def ticket_label(board: str, owner: User) -> str:
+    return f'{board} / {owner.name}'
+
+
+class Ticket(BaseModel):
+    board: Annotated[str, Ancestor('name')] = Field(exclude=True)
+    owner: Annotated[User, Resolve(FetchUsers, source='owner_id')]
+    label: Annotated[str, Derive(ticket_label)]
+
+
+class Board(BaseModel):
+    name: str
+    open: list[Ticket]
+    closed: list[Ticket]
+    open_labels: Annotated[list[str], Collect('open.label')]
+
+
+class ReadBoard(Query[Board]):
+    pass
+
+
+@bff.queries(ReadBoard)
+async def read_board() -> dict:
+    return {
+        'name': 'Support',
+        'open': [{'owner_id': 10}, {'owner_id': 20}],
+        'closed': [{'owner_id': 20}, {'owner_id': 30}],
+    }
+
+
+@api.get('/board')
+async def board(ex: Annotated[QueryExecutor, Depends(bff.executor_for(ReadBoard))]) -> Board:
+    return await ex.fetch(ReadBoard())
+```
+
+Calling `/board` fetches users 10, 20 and 30 in one batch. The response
+includes `"open_labels": ["Support / user-10", "Support / user-20"]`.
+The closed tickets use the same users without contributing labels to
+that list. The intermediate `board` field stays out of the ticket JSON.
+
 ## Project one handler into different responses
 
 Use `bff.project(Source, into=View)` during route setup. A handler that

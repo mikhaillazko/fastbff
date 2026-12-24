@@ -20,7 +20,7 @@ Branch `feature/tree-traversal` starts at `master` commit `1cb6423`
   parent aggregation over the completed children. Describe inputs in plans.
 - [x] T4b Collect descendants through a declared field path. Validate it
   at registration and expose the path in the execution plan.
-- [ ] T5 Check the public APIs, FastAPI examples, package and compatibility
+- [x] T5 Check the public APIs, FastAPI examples, package and compatibility
   matrix. Document execution order, migration implications and limits.
 
 ### Tree traversal decisions and evidence
@@ -90,6 +90,23 @@ Seventeen focused cases passed on the locked, minimum and newer stacks.
 A test for a late-bound child initially failed on Pydantic 2.0.2 because
 the model retained a string inside a list annotation. Collection paths
 now use the same type hint fallback as relation discovery.
+
+#### T5 · Verify the public surface and distribution
+
+The FastAPI board example in the README exercises both directions of
+data flow in a real route. Its four tickets produced one batch for three
+owners. The parent collected only open labels. A static contract checks
+the query result, inherited field and collection element types.
+
+All 482 tests passed on locked Python 3.12, 3.13 and 3.14 and on a
+newer dependency stack. Coverage on 3.12 was 96.32%. The minimum
+dependencies passed 475 with 7 expected skips for newer FastAPI features.
+The lock check, Ruff, ty and all pre-commit hooks passed.
+
+Both local archives contained the same 44 package files. All eight
+README tests passed against an isolated wheel without SQLAlchemy.
+Replaying the four comparison scenarios confirmed the change from two
+sibling batches to one, with matching responses and no new dependencies.
 
 ## Field composition · 2026-12-24
 

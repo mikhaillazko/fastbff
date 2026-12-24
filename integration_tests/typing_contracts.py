@@ -11,6 +11,8 @@ from sqlalchemy import Table
 from sqlalchemy import literal
 from sqlalchemy import select
 
+from fastbff import Ancestor
+from fastbff import Collect
 from fastbff import Derive
 from fastbff import EntityQuery
 from fastbff import ExecutionProfile
@@ -66,6 +68,36 @@ async def check_membership(ex: QueryExecutor, item: Membership) -> None:
     assert_type(groups, dict[int, list[Person]])
     assert_type(members, list[Person])
     assert_type(count, int)
+
+
+class Ticket(BaseModel):
+    board: Annotated[str, Ancestor('name')]
+    owner: Annotated[Person, Resolve(People, source='owner_id')]
+
+
+class Board(BaseModel):
+    name: str
+    tickets: list[Ticket]
+    owner_ids: Annotated[list[int], Collect('tickets.owner.id')]
+
+
+class ReadBoard(Query[Board]):
+    pass
+
+
+async def check_nested_board(ex: QueryExecutor) -> None:
+    # Arrange
+    query = ReadBoard()
+
+    # Act
+    result = await ex.fetch(query)
+    board_name = result.tickets[0].board
+    owner_ids = result.owner_ids
+
+    # Assert
+    assert_type(result, Board)
+    assert_type(board_name, str)
+    assert_type(owner_ids, list[int])
 
 
 class Team(BaseModel):
