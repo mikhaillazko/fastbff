@@ -5,6 +5,141 @@ review. Each item has a separate local commit. The entry for each decision
 records the reason, the behavior to expect and how it was checked. Follow
 `git log --oneline -- TODO.md` to see the sequence.
 
+## Tree traversal · 2026-12-24
+
+Branch `feature/tree-traversal` starts at `master` commit `1cb6423`
+(FastBFF 0.4.0). All 435 baseline tests passed on Python 3.12.
+
+- [x] T1 Measure how many owner lookups two sibling lists require and
+  establish a reproducible goal for traversal.
+- [x] T2 Traverse nested rows breadth-first. Share eligible entity lookups
+  across sibling branches, then compute derived fields from the leaves up.
+- [x] T3 Verify isolation, failures, retries, cycles, profiling and the
+  existing limits on batching across different row shapes.
+- [x] T4 Support explicit ancestor inputs for child calculations and
+  parent aggregation over the completed children. Describe inputs in plans.
+- [x] T4b Collect descendants through a declared field path. Validate it
+  at registration and expose the path in the execution plan.
+- [x] T5 Check the public APIs, FastAPI examples, package and compatibility
+  matrix. Document execution order, migration implications and limits.
+- [x] T6 Preserve semantic ID checks on inherited and collected values.
+- [x] T7 Verify repeated input rows and deep recursive trees.
+
+### Tree traversal decisions and evidence
+
+#### T1 · Establish a baseline
+
+Open tickets need owners 1 and 2, closed tickets need 2 and 3. The 0.4.0
+renderer issued two calls in both modes. Resolve the union in one call
+inside a single response plan. Keep batching local to the executor and
+preserve validation and cache boundaries between independent queries.
+The baseline uses synthetic examples. No new runtime dependency is needed.
+
+#### T2 · Batch a level at a time
+
+Snapshot the set of eligible query classes at plan compilation. Group
+their fields across the active paths at each depth. Keep separate column
+buffers so different fields and cardinalities cannot overwrite one another.
+Attach each copied row in its original position, including repeated uses of
+the same input under different parents. Retain the parent chain for cycle
+checks. Run calculations from the deepest level upwards. A recursive model
+test previously asserted that declaration order could load a grandchild
+before the root. It now checks the new parent-first order.
+
+All four new cases failed on 0.4.0. All 439 tests passed after the change,
+with 95.63% overall coverage. The original comparison also passed with
+only its expected batch count changed. Both modes loaded the three keys
+once and repeated reads required no additional loader calls.
+
+#### T3 · Verify batch boundaries and failure handling
+
+Keep callable resolvers, opt-outs, constrained collections and queries
+with extra inputs independent, even when two branches share the same DTO.
+Two tenant defaults on the same ID produced different results as intended.
+A failed or cancelled second chunk left all three IDs available for retry.
+Each field kept its own event and error context. A failing parallel batch
+waited for sibling cleanup and prevented work at the next level.
+
+All 449 cases passed on the locked 3.12 and newer 3.14 environments.
+The minimum stack passed 442 with 7 FastAPI feature skips.
+
+#### T4 · Bind values to their enclosing rows
+
+Use `Ancestor('name')` on a DTO field to keep calculation functions
+independent of FastBFF. Check the nearest declaration on every route
+through the finite model graph. Reject references to unfinished parent
+calculations or nested branches. Reuse an inherited key for lookups and
+show the dependency in the plan. Parent calculations can consume typed
+lists of completed children.
+
+A shared input produced the appropriate team name on each path. The
+first version consumed a parent iterator and allowed conflicting semantic
+IDs. Snapshot the iterator before reuse and check both the ancestor link
+and the downstream entity query, including with untyped source rows.
+All 464 tests passed on locked 3.12 and the newer stack. The minimum
+stack passed 457 with the same 7 skips.
+
+#### T4b · Collect through declared child fields
+
+Use an explicit path so a parent chooses the branches it aggregates.
+Children require no registration or back-reference to the parent. Compile
+the path into validation keys and collection depths. Read only completed
+values and preserve order and duplicates. Snapshot one-shot inputs when
+necessary without changing the source mapping. Include the first path
+segment in the same dependency graph as local calculations.
+
+Seventeen focused cases passed on the locked, minimum and newer stacks.
+A test for a late-bound child initially failed on Pydantic 2.0.2 because
+the model retained a string inside a list annotation. Collection paths
+now use the same type hint fallback as relation discovery.
+
+#### T5 · Verify the public surface and distribution
+
+The FastAPI board example in the README exercises both directions of
+data flow in a real route. Its four tickets produced one batch for three
+owners. The parent collected only open labels. A static contract checks
+the query result, inherited field and collection element types.
+
+All 482 tests passed on locked Python 3.12, 3.13 and 3.14 and on a
+newer dependency stack. Coverage on 3.12 was 96.32%. The minimum
+dependencies passed 475 with 7 expected skips for newer FastAPI features.
+The lock check, Ruff, ty and all pre-commit hooks passed.
+
+Both local archives contained the same 44 package files. All eight
+README tests passed against an isolated wheel without SQLAlchemy.
+Replaying the four comparison scenarios confirmed the change from two
+sibling batches to one, with matching responses and no new dependencies.
+
+#### T6 · Preserve semantic IDs between levels
+
+New regression cases exposed three paths that accepted an unrelated ID
+by reducing both declarations to integers. Verify homogeneous collection
+elements before inheritance or collection. Inherited IDs must also agree
+on collection depth. Heterogeneous tuple keys still support a single
+lookup using all components. All 37 inheritance and collection tests
+passed on the locked, minimum and newer environments.
+
+#### T7 · Replay iterator inputs within one traversal
+
+A reused iterator produced an empty second branch in five regression
+cases. Keep one snapshot per consumed iterator for that traversal only.
+This applies to child lists, relation keys, calculation inputs, ancestor
+values and collected descendants. Each row still has its own output
+mapping. A failing nested iterator now identifies the affected branch.
+
+A raw chain of 1,101 nodes passed through both traversal directions.
+Final Pydantic validation has separate recursion limits. A local
+reference check with seed 2471 compared 250 generated pages in each
+execution mode, including aliases of shared rows, missing IDs and children
+at different depths. All responses and 1,503 loader calls per mode
+matched, including the three-key limit and cached repeat reads.
+
+All 494 tests passed on locked Python 3.12, 3.13 and 3.14 and on the
+newer stack. The minimum stack passed 487 with 7 expected skips.
+Coverage on locked 3.12 was 96.34%. Both rebuilt archives contained
+45 package files. The wheel passed all eight README tests without
+SQLAlchemy, the generated page check and the four comparison scenarios.
+
 ## Field composition · 2026-12-24
 
 Branch `feature/field-composition` starts at `master` commit `f429dfd`.

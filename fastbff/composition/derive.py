@@ -1,7 +1,6 @@
 """Compile pure field calculations and their local dependencies."""
 
 from collections.abc import Callable
-from collections.abc import Iterator
 from collections.abc import Mapping
 from dataclasses import dataclass
 from graphlib import CycleError
@@ -18,6 +17,8 @@ from typing import Any
 
 from pydantic import validate_call
 
+from fastbff.composition.collect import CollectionPath
+from fastbff.composition.inputs import Snapshots
 from fastbff.composition.keys import FieldKey
 from fastbff.composition.keys import Model
 from fastbff.events import add_context
@@ -52,7 +53,7 @@ class Argument:
 class Derivation:
     target: FieldKey
     function: str
-    call: Callable[..., Any]
+    call: Callable[..., Any] | CollectionPath
     arguments: tuple[Argument, ...]
 
     @classmethod
@@ -74,7 +75,14 @@ class Derivation:
             raise ResolveRegistrationError(f'Cannot compile Derive for {label}. {exc}') from exc
         return cls(target, getattr(marker.func, '__name__', type(marker.func).__name__), call, tuple(arguments))
 
-    def apply(self, model: Model, original: Mapping[str, Any], row: dict[str, Any]) -> None:
+    def apply(self, model: Model, original: Mapping[str, Any], row: dict[str, Any], snapshots: Snapshots) -> None:
+        if isinstance(self.call, CollectionPath):
+            try:
+                row[self.target.key(row)] = self.call.read(row, snapshots)
+            except Exception as exc:
+                add_context(exc, f'While collecting {model.__name__}.{self.target.name} from {self.call.path}.')
+                raise
+            return
         supplied = {}
         for arg in self.arguments:
             if arg.sibling is None:
@@ -108,7 +116,7 @@ def order_derivations(model: Model, steps: list[Derivation]) -> tuple[Derivation
         raise ResolveRegistrationError(f'Cyclic Derive inputs on {model.__name__}. {path}.') from exc
 
 
-def capture_inputs(steps: tuple[Derivation, ...], row: dict[str, Any]) -> dict[str, Any]:
+def capture_inputs(steps: tuple[Derivation, ...], row: dict[str, Any], snapshots: Snapshots) -> dict[str, Any]:
     """Keep raw arguments separate when resolution overwrites a validation alias."""
     raw = {}
     for step in steps:
@@ -116,9 +124,7 @@ def capture_inputs(steps: tuple[Derivation, ...], row: dict[str, Any]) -> dict[s
             key = arg.name if arg.sibling is None else arg.sibling.key(row)
             if key not in row:
                 continue
-            value = row[key]
-            if isinstance(value, Iterator):
-                row[key] = value = tuple(value)
+            row[key] = value = snapshots.replay(row[key])
             if arg.sibling is None:
                 raw[key] = value
     return raw

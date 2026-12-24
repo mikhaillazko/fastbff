@@ -92,15 +92,21 @@ def project_entry(
     render = classify_render(output, inferred=inferred)
     selected = []
     derived = {step.target.name: step for step in render.derivations.get(into, ())} if render else {}
+    inherited = render.inherited[into] if render else {}
+    inherited_names = {item.name for item in inherited.values()}
     for name, info in into.model_fields.items():
+        if name in inherited_names:
+            continue
         if name in derived:
             for arg in derived[name].arguments:
-                if arg.sibling is None and (not columns or arg.name in columns):
+                if arg.sibling is None and arg.name not in inherited and (not columns or arg.name in columns):
                     selected.append(arg.name)
             continue
         key = projection_key(into, name, columns)
         if not isinstance(key, str):
             raise QueryRegistrationError(f'{into.__name__}.{name} requires a string validation alias.')
+        if key in inherited:
+            continue
         if columns and key not in columns:
             if info.is_required():
                 raise QueryRegistrationError(

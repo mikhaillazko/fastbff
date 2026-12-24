@@ -152,18 +152,31 @@ If both declarations are semantic IDs and disagree, provider compilation
 raises `ResolveRegistrationError` with the field, column and loader.
 FastBFF follows string validation aliases and nested typed rows. Plain
 integers and untyped mappings keep the regular key normalization rules.
+The same check applies when `Ancestor` and `Collect` pass semantic IDs
+between model fields, including elements of homogeneous collections.
 The check compares annotations. It cannot detect mislabeled integer values.
 
 ### How relations work
 
 A provider compiles an immutable plan for its selected queries. It follows
 nested Pydantic fields, including recursive models, without attaching
-state to the DTO classes. At dispatch, each relation field collects its
-distinct keys across the page. Sibling fields on the same model that
-use the same ID-only entity query share a batch. For example, owners
-`{10, 20}` and reviewers `{20, 30}` load `{10, 20, 30}` once. The renderer
-substitutes results into copies of the rows. Nested rows batch at each level.
-Already constructed DTOs skip relation loading. Keep raw input trees finite.
+state to the DTO classes. At dispatch, FastBFF visits one depth of the raw
+response tree at a time. Relations on a parent run before relations on
+its children, even when the child field appears first in the model.
+Compatible fields using the same ID-only entity query share a batch
+across the page and across branches at that depth. For example, open
+tickets with owners `{10, 20}` and closed tickets with owners `{20, 30}`
+load `{10, 20, 30}` once. Each list keeps its own order and duplicates.
+
+The renderer fills copies of the rows, then runs calculations from the
+leaves up. A parent can aggregate completed children. Already constructed
+DTOs skip relation loading. Keep raw input trees finite. Each separate
+query result has its own traversal and validation boundary.
+FastBFF snapshots one-shot iterators consumed during composition so
+multiple branches can read them in the same traversal. Supply fresh
+iterators for a new query result. The traversal uses an explicit stack
+of levels for calculations. Final model validation still follows
+Pydantic's recursion limits.
 
 - `Resolve(FetchUsers)` targets a registered entity query. Its only required
   input can be the ID collection. Keys are normalized to the entity key type
@@ -265,6 +278,98 @@ async def team_rosters(ex: Annotated[QueryExecutor, Depends(rosters.provider)]) 
 The three rows use one `MembersByTeam` call. Team 3 has no group, so
 its response is `{"id": 3, "owner_is_member": false, "members": []}`.
 The original owner loader is outside this view's plan.
+
+### Inherit a value from a parent
+
+Annotate a child field with `Ancestor('name')` to read the nearest
+enclosing model that declares `name`. Use `Ancestor()` when both fields
+have the same name. The source must be a declared model field. Use the
+Python field name even when its input has a validation alias. Extra raw
+keys cannot supply or override the inherited value.
+
+The source can be a local value, an inherited value or a completed
+relation. A child can use the value in a calculation or as a lookup key.
+For example, `team_id: Annotated[int, Ancestor('id')] = Field(exclude=True)`
+makes the enclosing ID available to `Resolve(Managers, source='team_id')`
+without exposing it in the serialized child. The destination's validation
+key is the effective lookup column.
+
+Inheritance stops at each query boundary. A required field needs a source
+on every path. Give it a default if the model can also occur at the root.
+When the nearest source is absent, the child's default applies at final
+validation. Parent defaults and calculations are unavailable during
+descent. A declaration that reads an unfinished parent calculation or
+nested branch fails at setup.
+
+### Collect completed child values
+
+`Collect('sprints.tickets.label')` gathers values for each parent after
+the child calculations finish. The path uses declared Python field names.
+FastBFF checks each segment when building the provider and follows string
+validation aliases on raw rows. It flattens collection fields in iteration
+order, skips null or absent values and keeps duplicates. A list target
+receives `[]` when the path has no values. Model defaults on raw rows run
+later during final response validation.
+
+Collecting a field performs no additional queries. The path can cross
+an already loaded relation or a prebuilt DTO. Use a separate `Derive`
+function for business rules such as counting distinct owners. Both
+operations participate in the same dependency ordering and cycle checks.
+`explain()` shows both the collection path and the calculation inputs.
+
+### Run a nested board through FastAPI
+
+This example extends the quickstart. Open and closed tickets share an
+owner lookup. Each ticket inherits the board name, and the board gathers
+the finished labels from its open tickets.
+
+```python
+from pydantic import Field
+
+from fastbff import Ancestor
+from fastbff import Collect
+from fastbff import Derive
+
+
+def ticket_label(board: str, owner: User) -> str:
+    return f'{board} / {owner.name}'
+
+
+class Ticket(BaseModel):
+    board: Annotated[str, Ancestor('name')] = Field(exclude=True)
+    owner: Annotated[User, Resolve(FetchUsers, source='owner_id')]
+    label: Annotated[str, Derive(ticket_label)]
+
+
+class Board(BaseModel):
+    name: str
+    open: list[Ticket]
+    closed: list[Ticket]
+    open_labels: Annotated[list[str], Collect('open.label')]
+
+
+class ReadBoard(Query[Board]):
+    pass
+
+
+@bff.queries(ReadBoard)
+async def read_board() -> dict:
+    return {
+        'name': 'Support',
+        'open': [{'owner_id': 10}, {'owner_id': 20}],
+        'closed': [{'owner_id': 20}, {'owner_id': 30}],
+    }
+
+
+@api.get('/board')
+async def board(ex: Annotated[QueryExecutor, Depends(bff.executor_for(ReadBoard))]) -> Board:
+    return await ex.fetch(ReadBoard())
+```
+
+Calling `/board` fetches users 10, 20 and 30 in one batch. The response
+includes `"open_labels": ["Support / user-10", "Support / user-20"]`.
+The closed tickets use the same users without contributing labels to
+that list. The intermediate `board` field stays out of the ticket JSON.
 
 ## Project one handler into different responses
 

@@ -11,10 +11,14 @@ from typing import is_typeddict
 
 from pydantic import BaseModel
 
+from fastbff.composition.collect import Collect
 from fastbff.composition.derive import Derive
+from fastbff.composition.plan import Ancestor
+from fastbff.composition.plan import AncestorField
 from fastbff.composition.plan import NestedField
 from fastbff.composition.plan import RenderPlan
 from fastbff.composition.plan import Resolve
+from fastbff.composition.plan import ResolveField
 from fastbff.composition.plan import _field_target
 from fastbff.composition.plan import _unwrap
 from fastbff.composition.plan import projection_key
@@ -65,7 +69,7 @@ def infer_links(
 
     links: dict[str, type] = {}
     for name, info in model.model_fields.items():
-        if any(isinstance(marker, (Resolve, Derive)) for marker in info.metadata):
+        if any(isinstance(marker, (Resolve, Derive, Ancestor, Collect)) for marker in info.metadata):
             continue
         key = projection_key(model, name, columns)
         if not isinstance(key, str) or key not in columns:
@@ -110,8 +114,46 @@ def infer_links(
     return links
 
 
+def _validate_key(
+    model: type[BaseModel], field: ResolveField, label: str, column: Any, queries: Mapping[type, QueryAnnotation]
+) -> None:
+    target = field.resolve.query_type
+    if target is None:
+        return
+    expected = _unwrap(queries[target].entity_key_type)
+    if not isinstance(expected, NewType):
+        # A tuple of semantic IDs can itself be one composite key.
+        return
+    if (field.many_keys and isinstance(_unwrap(column), NewType)) or (
+        not field.many_keys and isinstance(element_type(column), NewType)
+    ):
+        raise ResolveRegistrationError(
+            f'{model.__name__}.{field.name} and {label} must agree on a single key or a collection of keys.'
+        )
+    source = element_type(column) if field.many_keys else _unwrap(column)
+    if isinstance(source, NewType) and source is not expected:
+        raise ResolveRegistrationError(
+            f'{model.__name__}.{field.name} reads {label} ({source.__name__}), '
+            f'but {target.__name__} requires {expected.__name__}.'
+        )
+
+
 def validate_keys(render: RenderPlan, raw_type: Any, queries: Mapping[type, QueryAnnotation]) -> None:
     """Check each DTO and raw row pair once, including recursive mappings."""
+    for model, inherited in render.inherited.items():
+        if not inherited:
+            continue
+        for field in render.fields[model]:
+            if (
+                isinstance(field, ResolveField)
+                and field.resolve.source is not None
+                and field.resolve.source in inherited
+            ):
+                item = inherited[field.resolve.source]
+                _validate_key(
+                    model, field, f'{model.__name__}.{item.name}', model.model_fields[item.name].annotation, queries
+                )
+
     row = _unwrap(raw_type)
     if render.kind in ('list', 'mapping', 'mapping_list'):
         args = get_args(row)
@@ -131,36 +173,25 @@ def validate_keys(render: RenderPlan, raw_type: Any, queries: Mapping[type, Quer
         columns = typed_columns(row)
         for step in render.derivations.get(model, ()):
             for arg in step.arguments:
-                if arg.sibling is None and arg.required and columns and arg.name not in columns:
+                if (
+                    arg.sibling is None
+                    and arg.required
+                    and columns
+                    and arg.name not in columns
+                    and arg.name not in render.inherited[model]
+                ):
                     raise ResolveRegistrationError(
                         f'{model.__name__}.{step.target.name} requires missing column {arg.name!r} in {row.__name__}.'
                     )
         for field in render.fields[model]:
+            if isinstance(field, AncestorField):
+                continue
             key = field.source_key(columns)
-            if key not in columns:
+            if key not in columns or key in render.inherited[model]:
                 continue
             column = columns[key]
             if isinstance(field, NestedField):
                 source = element_type(column) if field.is_collection else _unwrap(column)
                 todo.append((field.model, source))
                 continue
-            target = field.resolve.query_type
-            if target is None:
-                continue
-            expected = _unwrap(queries[target].entity_key_type)
-            if not isinstance(expected, NewType):
-                # A tuple of semantic IDs can itself be one composite key.
-                continue
-            if (field.many_keys and isinstance(_unwrap(column), NewType)) or (
-                not field.many_keys and isinstance(element_type(column), NewType)
-            ):
-                raise ResolveRegistrationError(
-                    f'{model.__name__}.{field.name} and {row.__name__}.{key} must agree on a single key '
-                    'or a collection of keys.'
-                )
-            source = element_type(column) if field.many_keys else _unwrap(column)
-            if isinstance(source, NewType) and source is not expected:
-                raise ResolveRegistrationError(
-                    f'{model.__name__}.{field.name} reads {row.__name__}.{key} ({source.__name__}), '
-                    f'but {target.__name__} requires {expected.__name__}.'
-                )
+            _validate_key(model, field, f'{row.__name__}.{key}', column, queries)
