@@ -16,8 +16,10 @@ Branch `feature/tree-traversal` starts at `master` commit `1cb6423`
   across sibling branches, then compute derived fields from the leaves up.
 - [x] T3 Verify isolation, failures, retries, cycles, profiling and the
   existing limits on batching across different row shapes.
-- [ ] T4 Support explicit ancestor inputs for child calculations and
+- [x] T4 Support explicit ancestor inputs for child calculations and
   parent aggregation over the completed children. Describe inputs in plans.
+- [ ] T4b Collect descendants through a declared field path. Validate it
+  at registration and expose the path in the execution plan.
 - [ ] T5 Check the public APIs, FastAPI examples, package and compatibility
   matrix. Document execution order, migration implications and limits.
 
@@ -58,6 +60,22 @@ waited for sibling cleanup and prevented work at the next level.
 
 All 449 cases passed on the locked 3.12 and newer 3.14 environments.
 The minimum stack passed 442 with 7 FastAPI feature skips.
+
+#### T4 · Bind values to their enclosing rows
+
+Use `Ancestor('name')` on a DTO field to keep calculation functions
+independent of FastBFF. Check the nearest declaration on every route
+through the finite model graph. Reject references to unfinished parent
+calculations or nested branches. Reuse an inherited key for lookups and
+show the dependency in the plan. Parent calculations can consume typed
+lists of completed children.
+
+A shared input produced the appropriate team name on each path. The
+first version consumed a parent iterator and allowed conflicting semantic
+IDs. Snapshot the iterator before reuse and check both the ancestor link
+and the downstream entity query, including with untyped source rows.
+All 464 tests passed on locked 3.12 and the newer stack. The minimum
+stack passed 457 with the same 7 skips.
 
 ## Field composition · 2026-12-24
 

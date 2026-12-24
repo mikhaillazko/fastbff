@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+
+- `Ancestor('name')` supplies a child field from the nearest enclosing
+  model declaring `name`. Inherited values are available to lookups and
+  calculations, and appear in `explain()`.
+
 ### Changed
 
 - Load relations breadth-first within each response. Compatible ID-only

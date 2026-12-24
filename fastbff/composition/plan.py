@@ -13,6 +13,7 @@ from types import UnionType
 from typing import Annotated
 from typing import Any
 from typing import ForwardRef
+from typing import NewType
 from typing import Union
 from typing import get_args
 from typing import get_origin
@@ -33,6 +34,21 @@ from fastbff.composition.keys import input_alias
 from fastbff.core.query import EntityQuery
 from fastbff.core.reflection import callable_hints
 from fastbff.exceptions import ResolveRegistrationError
+
+
+@dataclass(frozen=True, slots=True)
+class Ancestor:
+    """Read a declared field from the nearest enclosing row that defines it.
+
+    The default source is the annotated field's name. Only values available
+    before the child level starts can be inherited.
+    """
+
+    field: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.field is not None and (not isinstance(self.field, str) or not self.field.isidentifier()):
+            raise ResolveRegistrationError('Ancestor requires a field name.')
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -94,6 +110,12 @@ class NestedField(FieldPlan):
     model: Model
 
 
+@dataclass(frozen=True, slots=True)
+class AncestorField(FieldPlan):
+    source: str
+
+
+type PlannedField = ResolveField | NestedField | AncestorField
 type FieldGroup = NestedField | tuple[ResolveField, ...]
 
 
@@ -105,11 +127,13 @@ def _can_batch(query: type) -> bool:
     return not any(hasattr(m, 'min_length') or hasattr(m, 'max_length') for m in ids.metadata)
 
 
-def _field_groups(fields: tuple[ResolveField | NestedField, ...], batchable: frozenset[type]) -> tuple[FieldGroup, ...]:
+def _field_groups(fields: tuple[PlannedField, ...], batchable: frozenset[type]) -> tuple[FieldGroup, ...]:
     """Only ID-only queries can share a batch without evaluating extra defaults."""
     groups: list[NestedField | list[ResolveField]] = []
     by_query: dict[type, list[ResolveField]] = {}
     for item in fields:
+        if isinstance(item, AncestorField):
+            continue
         if isinstance(item, NestedField):
             groups.append(item)
             continue
@@ -135,11 +159,10 @@ def projection_key(model: Model, name: str, columns: Container[str]) -> str | Al
     return FieldKey(name, alias, by_name=accepts_names(model)).key(columns)
 
 
-def _check_sources(
-    model: Model, fields: tuple[ResolveField | NestedField, ...], steps: tuple[Derivation, ...]
-) -> frozenset[str]:
+def _check_sources(model: Model, fields: tuple[PlannedField, ...], steps: tuple[Derivation, ...]) -> frozenset[str]:
     """Enforce distinct write destinations and identify inputs private to the renderer."""
     transformed = {field.name for field in fields}
+    inherited = {item.name for item in fields if isinstance(item, AncestorField)}
     transformed.update(step.target.name for step in steps)
     readers: dict[str, str] = {}
     by_name = accepts_names(model)
@@ -147,7 +170,7 @@ def _check_sources(
         alias = input_alias(model, name)
         if name in transformed and isinstance(alias, (AliasChoices, AliasPath)):
             raise ResolveRegistrationError(f'{model.__name__}.{name} requires a string validation alias.')
-        keys = {name} if by_name or alias is None else set()
+        keys = {name} if by_name or alias is None or name in inherited else set()
         for choice in alias.choices if isinstance(alias, AliasChoices) else (alias,):
             key = choice.path[0] if isinstance(choice, AliasPath) else choice
             if isinstance(key, str):
@@ -171,10 +194,12 @@ def _check_sources(
 class RenderPlan:
     kind: str
     root: Model
-    fields: Mapping[Model, tuple[ResolveField | NestedField, ...]]
+    fields: Mapping[Model, tuple[PlannedField, ...]]
     derivations: Mapping[Model, tuple[Derivation, ...]] = field(default_factory=lambda: MappingProxyType({}))
     groups: Mapping[Model, tuple[FieldGroup, ...]] = field(init=False, repr=False)
     batchable: frozenset[type] = field(init=False, repr=False)
+    inherited: Mapping[Model, Mapping[str, AncestorField]] = field(init=False, repr=False)
+    ancestor_keys: Mapping[tuple[Model, str], FieldKey] = field(init=False, repr=False)
     private_inputs: Mapping[Model, frozenset[str]] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -187,12 +212,64 @@ class RenderPlan:
         object.__setattr__(self, 'batchable', batchable)
         groups = {model: _field_groups(items, batchable) for model, items in self.fields.items()}
         object.__setattr__(self, 'groups', MappingProxyType(groups))
+        inherited = {
+            model: MappingProxyType({item.key(()): item for item in items if isinstance(item, AncestorField)})
+            for model, items in self.fields.items()
+        }
+        object.__setattr__(self, 'inherited', MappingProxyType(inherited))
+        object.__setattr__(self, 'ancestor_keys', MappingProxyType(_ancestor_keys(self)))
 
     def resolves(self) -> Iterator[Resolve]:
         for fields in self.fields.values():
             for item in fields:
                 if isinstance(item, ResolveField):
                     yield item.resolve
+
+
+def _ancestor_keys(plan: RenderPlan) -> dict[tuple[Model, str], FieldKey]:
+    """Prove availability on every path, stopping at the nearest declaration."""
+    if not any(plan.inherited.values()):
+        return {}
+    parents: dict[Model, set[Model]] = defaultdict(set)
+    pending = {(model, step.target.name) for model, steps in plan.derivations.items() for step in steps}
+    for model, fields in plan.fields.items():
+        for item in fields:
+            if isinstance(item, NestedField):
+                parents[item.model].add(model)
+                pending.add((model, item.name))
+
+    keys = {}
+    for model, inherited in plan.inherited.items():
+        for item in inherited.values():
+            label = f'{model.__name__}.{item.name}'
+            todo = [model]
+            seen = set()
+            while todo:
+                child = todo.pop()
+                if child in seen:
+                    continue
+                seen.add(child)
+                if child is plan.root and not item.has_default:
+                    raise ResolveRegistrationError(
+                        f'{label} needs an ancestor declaring {item.source!r} on every path from {plan.root.__name__}.'
+                    )
+                for parent in parents[child]:
+                    if item.source not in parent.model_fields:
+                        todo.append(parent)
+                    elif (parent, item.source) in pending:
+                        raise ResolveRegistrationError(
+                            f'{label} cannot inherit {parent.__name__}.{item.source} before its children finish.'
+                        )
+                    else:
+                        expected = _unwrap(model.model_fields[item.name].annotation)
+                        actual = _unwrap(parent.model_fields[item.source].annotation)
+                        if isinstance(expected, NewType) and isinstance(actual, NewType) and expected is not actual:
+                            raise ResolveRegistrationError(
+                                f'{label} requires {expected.__name__}, but {parent.__name__}.{item.source} '
+                                f'declares {actual.__name__}.'
+                            )
+                        keys[parent, item.source] = FieldKey.bind(parent, item.source)
+    return keys
 
 
 def _unwrap(t: Any) -> Any:
@@ -251,16 +328,16 @@ def prepare_model(model: Model) -> None:
         raise ResolveRegistrationError(f'Cannot resolve fields of {model.__name__}. {exc}') from exc
 
 
-def _inspect_fields(
-    model: Model, inferred: Mapping[str, type] | None
-) -> Iterator[ResolveField | NestedField | Derivation]:
+def _inspect_fields(model: Model, inferred: Mapping[str, type] | None) -> Iterator[PlannedField | Derivation]:
     prepare_model(model)
     hints = None
     by_name = accepts_names(model)
     for name, info in model.model_fields.items():
-        markers = [m for m in info.metadata if isinstance(m, (Resolve, Derive))]
+        markers = [m for m in info.metadata if isinstance(m, (Resolve, Derive, Ancestor))]
         if len(markers) > 1:
-            raise ResolveRegistrationError(f'{model.__name__}.{name} requires a single Resolve or Derive annotation.')
+            raise ResolveRegistrationError(
+                f'{model.__name__}.{name} requires a single Resolve, Derive or Ancestor annotation.'
+            )
         marker = markers[0] if markers else None
         if isinstance(marker, Derive):
             yield Derivation.compile(model, name, marker)
@@ -279,7 +356,9 @@ def _inspect_fields(
         alias = source if isinstance(source, str) else None
         if marker is None and inferred and name in inferred:
             marker = Resolve(inferred[name])
-        if marker is not None:
+        if isinstance(marker, Ancestor):
+            yield AncestorField(name, alias, collection, not info.is_required(), marker.field or name, by_name=by_name)
+        elif marker is not None:
             yield ResolveField(
                 name,
                 alias,
@@ -313,7 +392,7 @@ def model_shape(target: Any) -> tuple[str, Model] | None:
 
 
 def classify_render(target: Any, *, inferred: Mapping[str, type] | None = None) -> RenderPlan | None:
-    """Visit each model once, then retain paths leading to Resolve or Derive.
+    """Visit each model once, then retain paths leading to a composed field.
 
     Reverse reachability handles mutually recursive types even when the
     first back edge precedes the only relation in declaration order.
@@ -323,7 +402,7 @@ def classify_render(target: Any, *, inferred: Mapping[str, type] | None = None) 
         return None
     kind, target = shape
 
-    graph: dict[Model, tuple[ResolveField | NestedField, ...]] = {}
+    graph: dict[Model, tuple[PlannedField, ...]] = {}
     derivations: dict[Model, tuple[Derivation, ...]] = {}
     parents: dict[Model, set[Model]] = defaultdict(set)
     needed: set[Model] = set()
@@ -332,18 +411,18 @@ def classify_render(target: Any, *, inferred: Mapping[str, type] | None = None) 
         model = todo.pop()
         if model in graph:
             continue
-        fields: list[ResolveField | NestedField] = []
+        fields: list[PlannedField] = []
         steps: list[Derivation] = []
         for item in _inspect_fields(model, inferred if model is target else None):
             if isinstance(item, Derivation):
                 steps.append(item)
                 continue
             fields.append(item)
-            if isinstance(item, ResolveField):
-                needed.add(model)
-            else:
+            if isinstance(item, NestedField):
                 parents[item.model].add(model)
                 todo.append(item.model)
+            else:
+                needed.add(model)
         graph[model] = tuple(fields)
         if steps:
             needed.add(model)
@@ -357,7 +436,7 @@ def classify_render(target: Any, *, inferred: Mapping[str, type] | None = None) 
             needed.add(parent)
             todo.append(parent)
     retained = {
-        model: tuple(f for f in items if isinstance(f, ResolveField) or f.model in needed)
+        model: tuple(f for f in items if not isinstance(f, NestedField) or f.model in needed)
         for model, items in graph.items()
         if model in needed
     }

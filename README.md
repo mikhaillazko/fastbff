@@ -272,6 +272,28 @@ The three rows use one `MembersByTeam` call. Team 3 has no group, so
 its response is `{"id": 3, "owner_is_member": false, "members": []}`.
 The original owner loader is outside this view's plan.
 
+### Inherit a value from a parent
+
+Annotate a child field with `Ancestor('name')` to read the nearest
+enclosing model that declares `name`. Use `Ancestor()` when both fields
+have the same name. The source must be a declared model field. Use the
+Python field name even when its input has a validation alias. Extra raw
+keys cannot supply or override the inherited value.
+
+The source can be a local value, an inherited value or a completed
+relation. A child can use the value in a calculation or as a lookup key.
+For example, `team_id: Annotated[int, Ancestor('id')] = Field(exclude=True)`
+makes the enclosing ID available to `Resolve(Managers, source='team_id')`
+without exposing it in the serialized child. The destination's validation
+key is the effective lookup column.
+
+Inheritance stops at each query boundary. A required field needs a source
+on every path. Give it a default if the model can also occur at the root.
+When the nearest source is absent, the child's default applies at final
+validation. Parent defaults and calculations are unavailable during
+descent. A declaration that reads an unfinished parent calculation or
+nested branch fails at setup.
+
 ## Project one handler into different responses
 
 Use `bff.project(Source, into=View)` during route setup. A handler that

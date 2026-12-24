@@ -9,6 +9,7 @@ from typing import Any
 
 from fastbff.composition.derive import capture_inputs
 from fastbff.composition.keys import Model
+from fastbff.composition.plan import AncestorField
 from fastbff.composition.plan import NestedField
 from fastbff.composition.plan import RenderPlan
 from fastbff.composition.plan import ResolveField
@@ -66,6 +67,27 @@ class Branch:
         for step in reversed(self.path):
             add_context(error, f'While resolving {step}.')
 
+    def inherit(self, plan: RenderPlan) -> None:
+        """Only declared ancestor fields may supply inputs to this level."""
+        for destination, item in plan.inherited[self.model].items():
+            for row in self.rows:
+                # Ignore incoming values even when the child accepts names as well as aliases.
+                row.values.pop(item.name, None)
+                row.values.pop(destination, None)
+                parent = row.parent
+                while parent is not None:
+                    source = plan.ancestor_keys.get((parent.model, item.source))
+                    if source is not None:
+                        key = source.key(parent.values)
+                        if key in parent.values:
+                            value = parent.values[key]
+                            if isinstance(value, Iterator):
+                                # Multiple children and the final parent model read this input.
+                                value = parent.values[key] = tuple(value)
+                            row.values[destination] = value
+                        break
+                    parent = parent.parent
+
     def children(self, plan: RenderPlan) -> Iterator['Branch']:
         for item in plan.fields[self.model]:
             if not isinstance(item, NestedField):
@@ -88,11 +110,15 @@ class Branch:
 
     def merge(self, plan: RenderPlan) -> None:
         # All readers must finish before any field overwrites a shared source.
-        for item in plan.fields[self.model]:
-            for row, value in zip(self.rows, self.columns[item.name], strict=True):
-                key = item.key(row.original)
-                if item.source_key(row.original) in row.original or not item.has_default:
-                    row.values[key] = value
+        fields = plan.fields[self.model]
+        for i, row in enumerate(self.rows):
+            original = row.values.copy() if plan.inherited[self.model] else row.original
+            for item in fields:
+                if isinstance(item, AncestorField):
+                    continue
+                key = item.key(original)
+                if item.source_key(original) in original or not item.has_default:
+                    row.values[key] = self.columns[item.name][i]
                 else:
                     row.values.pop(key, None)
         self.columns.clear()
@@ -119,6 +145,7 @@ def batches(plan: RenderPlan, level: list[Branch]) -> list[Batch]:
     result: list[Batch] = []
     shared: dict[type, Batch] = {}
     for branch in level:
+        branch.inherit(plan)
         steps = plan.derivations.get(branch.model)
         if steps:
             branch.inputs = [capture_inputs(steps, row.values) for row in branch.rows]
