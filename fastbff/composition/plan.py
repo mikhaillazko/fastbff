@@ -24,6 +24,10 @@ from pydantic import AliasPath
 from pydantic import BaseModel
 from pydantic import PydanticUndefinedAnnotation
 
+from fastbff.composition.collect import Collect
+from fastbff.composition.collect import CollectionPath
+from fastbff.composition.collect import Segment
+from fastbff.composition.derive import Argument
 from fastbff.composition.derive import Derivation
 from fastbff.composition.derive import Derive
 from fastbff.composition.derive import order_derivations
@@ -328,30 +332,70 @@ def prepare_model(model: Model) -> None:
         raise ResolveRegistrationError(f'Cannot resolve fields of {model.__name__}. {exc}') from exc
 
 
+def _resolved_hint(model: Model, name: str, hints: dict[str, Any]) -> Any:
+    # Older Pydantic 2 releases may keep strings inside model_fields, e.g.
+    # list['Child'], even after rebuilding a complete validation schema.
+    try:
+        if not hints:
+            hints.update(get_type_hints(model, localns={model.__name__: model}, include_extras=True))
+        return hints[name]
+    except (NameError, KeyError, TypeError) as exc:
+        raise ResolveRegistrationError(f'Cannot resolve {model.__name__}.{name}. {exc}') from exc
+
+
+def _collection_shape(annotation: Any) -> tuple[int, Any]:
+    depth = 0
+    while True:
+        many, annotation = _field_target(annotation)
+        if not many:
+            return depth, annotation
+        depth += 1
+
+
+def _compile_collection(model: Model, name: str, marker: Collect) -> Derivation:
+    """Resolve Python field names once. The first field is also a local calculation dependency."""
+    label = f'{model.__name__}.{name}'
+    if not _field_target(model.model_fields[name].annotation)[0]:
+        raise ResolveRegistrationError(f'{label} needs a collection type for Collect({marker.path!r}).')
+    current: Any = model
+    segments = []
+    for part in marker.path.split('.'):
+        if not isinstance(current, type) or not issubclass(current, BaseModel):
+            raise ResolveRegistrationError(f'{label} cannot traverse {marker.path!r} through a non-model value.')
+        prepare_model(current)
+        if part not in current.model_fields:
+            raise ResolveRegistrationError(f'{label} cannot collect missing field {current.__name__}.{part}.')
+        key = FieldKey.bind(current, part)
+        depth, target = _collection_shape(current.model_fields[part].annotation)
+        if isinstance(target, (str, ForwardRef)):
+            depth, target = _collection_shape(_resolved_hint(current, part, {}))
+        current = target
+        segments.append(Segment(key, depth))
+    path = CollectionPath(marker.path, tuple(segments))
+    first = segments[0].key
+    return Derivation(FieldKey.bind(model, name), 'collect', path, (Argument(first.name, first, False),))
+
+
 def _inspect_fields(model: Model, inferred: Mapping[str, type] | None) -> Iterator[PlannedField | Derivation]:
     prepare_model(model)
-    hints = None
+    hints = {}
     by_name = accepts_names(model)
     for name, info in model.model_fields.items():
-        markers = [m for m in info.metadata if isinstance(m, (Resolve, Derive, Ancestor))]
+        markers = [m for m in info.metadata if isinstance(m, (Resolve, Derive, Ancestor, Collect))]
         if len(markers) > 1:
             raise ResolveRegistrationError(
-                f'{model.__name__}.{name} requires a single Resolve, Derive or Ancestor annotation.'
+                f'{model.__name__}.{name} requires a single Resolve, Derive, Ancestor or Collect annotation.'
             )
         marker = markers[0] if markers else None
         if isinstance(marker, Derive):
             yield Derivation.compile(model, name, marker)
             continue
+        if isinstance(marker, Collect):
+            yield _compile_collection(model, name, marker)
+            continue
         collection, core = _field_target(info.annotation)
-        # Older Pydantic 2 releases rebuild validation schemas but may leave
-        # strings inside model_fields, e.g. list['Child']. Resolve only those.
         if isinstance(core, (str, ForwardRef)):
-            try:
-                if hints is None:
-                    hints = get_type_hints(model, localns={model.__name__: model}, include_extras=True)
-                collection, core = _field_target(hints[name])
-            except (NameError, KeyError, TypeError) as exc:
-                raise ResolveRegistrationError(f'Cannot resolve {model.__name__}.{name}. {exc}') from exc
+            collection, core = _field_target(_resolved_hint(model, name, hints))
         source = input_alias(model, name)
         alias = source if isinstance(source, str) else None
         if marker is None and inferred and name in inferred:

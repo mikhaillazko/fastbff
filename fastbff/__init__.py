@@ -29,6 +29,7 @@ Composition
   field resolution is opt-in.
 - :class:`Derive` — calculate a field from raw inputs or composed siblings.
 - :class:`Ancestor` — inherit a field from an enclosing response model.
+- :class:`Collect` — gather values from a declared path through child models.
 - :class:`QueryEvent` and :class:`ResolveEvent` — optional execution metrics.
 - :func:`profile` — correlate those events for one scope and its child tasks.
 
@@ -64,6 +65,7 @@ from fastbff.profiling import ProfileSpan
 from fastbff.profiling import profile
 
 from .app import FastBFF
+from .composition.collect import Collect
 from .composition.derive import Derive
 from .composition.plan import Ancestor
 from .composition.plan import Resolve
@@ -91,6 +93,7 @@ __all__ = [
     'Resolve',
     'Derive',
     'Ancestor',
+    'Collect',
     'Projection',
     'SourceSelection',
     'QueryPlan',

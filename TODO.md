@@ -18,7 +18,7 @@ Branch `feature/tree-traversal` starts at `master` commit `1cb6423`
   existing limits on batching across different row shapes.
 - [x] T4 Support explicit ancestor inputs for child calculations and
   parent aggregation over the completed children. Describe inputs in plans.
-- [ ] T4b Collect descendants through a declared field path. Validate it
+- [x] T4b Collect descendants through a declared field path. Validate it
   at registration and expose the path in the execution plan.
 - [ ] T5 Check the public APIs, FastAPI examples, package and compatibility
   matrix. Document execution order, migration implications and limits.
@@ -76,6 +76,20 @@ IDs. Snapshot the iterator before reuse and check both the ancestor link
 and the downstream entity query, including with untyped source rows.
 All 464 tests passed on locked 3.12 and the newer stack. The minimum
 stack passed 457 with the same 7 skips.
+
+#### T4b · Collect through declared child fields
+
+Use an explicit path so a parent chooses the branches it aggregates.
+Children require no registration or back-reference to the parent. Compile
+the path into validation keys and collection depths. Read only completed
+values and preserve order and duplicates. Snapshot one-shot inputs when
+necessary without changing the source mapping. Include the first path
+segment in the same dependency graph as local calculations.
+
+Seventeen focused cases passed on the locked, minimum and newer stacks.
+A test for a late-bound child initially failed on Pydantic 2.0.2 because
+the model retained a string inside a list annotation. Collection paths
+now use the same type hint fallback as relation discovery.
 
 ## Field composition · 2026-12-24
 

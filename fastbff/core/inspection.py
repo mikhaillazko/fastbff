@@ -6,6 +6,7 @@ from dataclasses import asdict
 from dataclasses import dataclass
 from typing import Any
 
+from fastbff.composition.collect import CollectionPath
 from fastbff.composition.plan import AncestorField
 from fastbff.composition.plan import NestedField
 from fastbff.core.compiler import ExecutionPlan
@@ -61,8 +62,11 @@ class PlanDerivation:
     function: str
     parameters: tuple[str, ...]
     raw_inputs: tuple[str, ...]
+    path: str | None = None
 
     def __str__(self) -> str:
+        if self.path is not None:
+            return f'{self.model.__name__}.{self.field} <- collect({self.path})'
         args = ', '.join(f'row.{name}' if name in self.raw_inputs else name for name in self.parameters)
         return f'{self.model.__name__}.{self.field} <- {self.function}({args})'
 
@@ -181,6 +185,7 @@ def describe_plan(plan: ExecutionPlan, roots: frozenset[type]) -> QueryPlan:
                             step.function,
                             tuple(arg.name for arg in step.arguments),
                             tuple(arg.name for arg in step.arguments if arg.sibling is None),
+                            step.call.path if isinstance(step.call, CollectionPath) else None,
                         )
                     )
         limit = entry.entity.max_batch_size if entry.entity else None

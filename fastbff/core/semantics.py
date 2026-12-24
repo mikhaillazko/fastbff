@@ -11,6 +11,7 @@ from typing import is_typeddict
 
 from pydantic import BaseModel
 
+from fastbff.composition.collect import Collect
 from fastbff.composition.derive import Derive
 from fastbff.composition.plan import Ancestor
 from fastbff.composition.plan import AncestorField
@@ -68,7 +69,7 @@ def infer_links(
 
     links: dict[str, type] = {}
     for name, info in model.model_fields.items():
-        if any(isinstance(marker, (Resolve, Derive, Ancestor)) for marker in info.metadata):
+        if any(isinstance(marker, (Resolve, Derive, Ancestor, Collect)) for marker in info.metadata):
             continue
         key = projection_key(model, name, columns)
         if not isinstance(key, str) or key not in columns:

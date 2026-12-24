@@ -294,6 +294,22 @@ validation. Parent defaults and calculations are unavailable during
 descent. A declaration that reads an unfinished parent calculation or
 nested branch fails at setup.
 
+### Collect completed child values
+
+`Collect('sprints.tickets.label')` gathers values for each parent after
+the child calculations finish. The path uses declared Python field names.
+FastBFF checks each segment when building the provider and follows string
+validation aliases on raw rows. It flattens collection fields in iteration
+order, skips null or absent values and keeps duplicates. A list target
+receives `[]` when the path has no values. Model defaults on raw rows run
+later during final response validation.
+
+Collecting a field performs no additional queries. The path can cross
+an already loaded relation or a prebuilt DTO. Use a separate `Derive`
+function for business rules such as counting distinct owners. Both
+operations participate in the same dependency ordering and cycle checks.
+`explain()` shows both the collection path and the calculation inputs.
+
 ## Project one handler into different responses
 
 Use `bff.project(Source, into=View)` during route setup. A handler that

@@ -18,6 +18,7 @@ from typing import Any
 
 from pydantic import validate_call
 
+from fastbff.composition.collect import CollectionPath
 from fastbff.composition.keys import FieldKey
 from fastbff.composition.keys import Model
 from fastbff.events import add_context
@@ -52,7 +53,7 @@ class Argument:
 class Derivation:
     target: FieldKey
     function: str
-    call: Callable[..., Any]
+    call: Callable[..., Any] | CollectionPath
     arguments: tuple[Argument, ...]
 
     @classmethod
@@ -75,6 +76,13 @@ class Derivation:
         return cls(target, getattr(marker.func, '__name__', type(marker.func).__name__), call, tuple(arguments))
 
     def apply(self, model: Model, original: Mapping[str, Any], row: dict[str, Any]) -> None:
+        if isinstance(self.call, CollectionPath):
+            try:
+                row[self.target.key(row)] = self.call.read(row)
+            except Exception as exc:
+                add_context(exc, f'While collecting {model.__name__}.{self.target.name} from {self.call.path}.')
+                raise
+            return
         supplied = {}
         for arg in self.arguments:
             if arg.sibling is None:

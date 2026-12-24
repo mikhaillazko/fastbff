@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Ancestor('name')` supplies a child field from the nearest enclosing
   model declaring `name`. Inherited values are available to lookups and
   calculations, and appear in `explain()`.
+- `Collect('sprints.tickets.label')` gathers completed descendant values
+  for each parent. Paths are checked at setup and can feed `Derive`.
 
 ### Changed
 
